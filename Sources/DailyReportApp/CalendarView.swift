@@ -3,7 +3,11 @@ import DailyReportCore
 struct CalendarView: View {
     var model:AppModel
     @State private var month=Date.now
-    @State private var jump=false
+    @State private var jump = false
+
+    init(model: AppModel) {
+        self.model = model
+    }
     var calendar:Calendar { var c=Calendar(identifier:.gregorian); c.firstWeekday=model.firstWeekday; return c }
     var start:Date { calendar.dateInterval(of:.month,for:month)?.start ?? month }
     var days:[Date?] { let leading=(calendar.component(.weekday,from:start)-calendar.firstWeekday+7)%7; let range=calendar.range(of:.day,in:.month,for:start) ?? 1..<32; var a=Array<Date?>(repeating:nil,count:leading); a += range.map { calendar.date(byAdding:.day,value:$0-1,to:start) }; while a.count%7 != 0 { a.append(nil) }; return a }

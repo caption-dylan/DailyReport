@@ -5,7 +5,11 @@ struct ReportEditor: View {
     @Bindable var model:AppModel
     @FocusState private var focused:String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var preview=false
+    @State private var preview = false
+
+    init(model: AppModel) {
+        self.model = model
+    }
     var body: some View { VStack(spacing:0) {
         VStack(alignment:.leading,spacing:12) {
             HStack { Button("日历",systemImage:"chevron.left"){Task{await model.back()}}; Text(model.report.date).font(.title2.bold()); Text(weekday(model.report.date)).foregroundStyle(.secondary); Spacer(); Button(model.saving){Task{_=await model.flush()}}.buttonStyle(.plain).foregroundStyle(.secondary); Button("预览",systemImage:"eye"){preview=true}; Button("复制日报",systemImage:"document.on.document"){Task{await model.copy()}}.buttonStyle(.borderedProminent) }
@@ -34,7 +38,11 @@ struct ProjectPicker:View {
     var model:AppModel
     @State private var query=""
     @State private var index=0
-    @FocusState private var focused:Bool
+    @FocusState private var focused: Bool
+
+    init(model: AppModel) {
+        self.model = model
+    }
     var normalized:String { ProjectNameNormalizer.clean(query) ?? "" }
     var results:[Project] { let q=ProjectNameNormalizer.key(normalized); return model.available.filter{ p in q.isEmpty || [p.name,p.alias,p.directory.map{URL(fileURLWithPath:$0).lastPathComponent} ?? ""].contains { raw in let s=ProjectNameNormalizer.key(raw); if s.contains(q){return true}; var it=s.makeIterator();return q.allSatisfy{ c in while let x=it.next(){if c==x{return true}};return false} } } }
     var canCreate:Bool { !normalized.isEmpty && !model.available.contains{[ $0.name,$0.alias ].map(ProjectNameNormalizer.key).contains(ProjectNameNormalizer.key(normalized))} }

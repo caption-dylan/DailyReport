@@ -12,7 +12,7 @@ struct ReportEditor: View {
     }
     var body: some View { VStack(spacing:0) {
         VStack(alignment:.leading,spacing:12) {
-            HStack { Button("日历",systemImage:"chevron.left"){Task{await model.back()}}; Text(model.report.date).font(.title2.bold()); Text(weekday(model.report.date)).foregroundStyle(.secondary); Spacer(); Button(model.saving){Task{_=await model.flush()}}.buttonStyle(.plain).foregroundStyle(.secondary); Button("预览",systemImage:"eye"){preview=true}; Button("复制日报",systemImage:"document.on.document"){Task{await model.copy()}}.buttonStyle(.borderedProminent) }
+            HStack { Button("日历",systemImage:"chevron.left"){Task{await model.back()}}; Text(model.report.date).font(.title2.bold()); Text(weekday(model.report.date)).foregroundStyle(.secondary); WindowZoomSpacer(); Button(model.saving){Task{_=await model.flush()}}.buttonStyle(.plain).foregroundStyle(.secondary); Button("预览",systemImage:"eye"){preview=true}; Button("复制日报",systemImage:"document.on.document"){Task{await model.copy()}}.buttonStyle(.borderedProminent) }
             HStack { Text("添加到").foregroundStyle(.secondary); Picker("添加目标",selection:$model.target){ForEach(DailyReportCore.Section.allCases,id:\.self){Text($0.title).tag($0)}}.pickerStyle(.segmented).labelsHidden().frame(width:220); Spacer() }
             FrequentProjects(model:model)
         }.padding(Design.padding).background(Color(nsColor:.windowBackgroundColor))
@@ -21,7 +21,7 @@ struct ReportEditor: View {
             VStack(alignment:.leading,spacing:12){ HStack{Text(section.title).font(.title3.bold()); Spacer(); Text("\(model.report.groups.filter{$0.section==section}.count) 个项目").foregroundStyle(.secondary).font(.caption)}
                 if !model.report.groups.contains(where:{$0.section==section}) { Button {model.target=section;model.picker=true} label:{Label("添加项目",systemImage:"plus.circle").frame(maxWidth:.infinity,alignment:.leading).padding(16)}.buttonStyle(.plain).foregroundStyle(.secondary).overlay(RoundedRectangle(cornerRadius:8).strokeBorder(.secondary.opacity(0.25),style:StrokeStyle(lineWidth:1,dash:[4]))) }
                 ForEach(model.report.groups.filter { $0.section == section }) { group in
-                    ReportEditorRow(group: group, model: model, focused: $focused)
+                    ReportEditorRow(group: group, model: model, focused: $focused, isFocused: focused == group.id)
                         .equatable()
                         .id(group.id)
                 }
@@ -37,9 +37,10 @@ private struct ReportEditorRow: View, Equatable {
     let group: ReportGroup
     let model: AppModel
     let focused: FocusState<String?>.Binding
+    let isFocused: Bool
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.group == rhs.group && lhs.model === rhs.model
+        lhs.group == rhs.group && lhs.model === rhs.model && lhs.isFocused == rhs.isFocused
     }
 
     var body: some View {
@@ -59,7 +60,7 @@ private struct ReportEditorRow: View, Equatable {
             }.buttonStyle(.borderless)
 
             TextEditor(text: Binding(
-                get: { model.report.groups.first { $0.id == group.id }?.text ?? "" },
+                get: { group.text },
                 set: { model.updateText($0, groupID: group.id) }
             ))
             .font(.body)
@@ -71,7 +72,7 @@ private struct ReportEditorRow: View, Equatable {
             .padding(5)
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(
-                focused.wrappedValue == group.id ? Color.accentColor : Color.secondary.opacity(0.25),
+                isFocused ? Color.accentColor : Color.secondary.opacity(0.25),
                 lineWidth: 1
             ))
             .accessibilityLabel("\(group.name)工作内容，每行一条")
@@ -263,6 +264,6 @@ struct ProjectPicker: View {
 }
 struct ReportDetail:View {
     var model:AppModel
-    var body:some View { VStack(alignment:.leading,spacing:0){HStack{Button("日历",systemImage:"chevron.left"){Task{await model.back()}};Text(model.report.date).font(.title2.bold());Text(weekday(model.report.date)).foregroundStyle(.secondary);Spacer();Text("\(model.report.projectCount) 个项目 · \(model.report.itemCount) 条记录").foregroundStyle(.secondary);Button("复制日报",systemImage:"document.on.document"){Task{await model.copy()}}.buttonStyle(.borderedProminent).disabled(model.report.valid.isEmpty)}.padding(24);Divider();if model.report.valid.isEmpty{ContentUnavailableView("当天暂无日报记录",systemImage:"doc.text").frame(maxWidth:.infinity,maxHeight:.infinity)}else{ScrollView{Text(ReportTextFormatter.format(model.report)).font(.body).lineSpacing(6).textSelection(.enabled).frame(maxWidth:720,alignment:.leading).padding(30).frame(maxWidth:.infinity)}}} }
+    var body:some View { VStack(alignment:.leading,spacing:0){HStack{Button("日历",systemImage:"chevron.left"){Task{await model.back()}};Text(model.report.date).font(.title2.bold());Text(weekday(model.report.date)).foregroundStyle(.secondary);WindowZoomSpacer();Text("\(model.report.projectCount) 个项目 · \(model.report.itemCount) 条记录").foregroundStyle(.secondary);Button("复制日报",systemImage:"document.on.document"){Task{await model.copy()}}.buttonStyle(.borderedProminent).disabled(model.report.valid.isEmpty)}.padding(24);Divider();if model.report.valid.isEmpty{ContentUnavailableView("当天暂无日报记录",systemImage:"doc.text").frame(maxWidth:.infinity,maxHeight:.infinity)}else{ScrollView{Text(ReportTextFormatter.format(model.report)).font(.body).lineSpacing(6).textSelection(.enabled).frame(maxWidth:720,alignment:.leading).padding(30).frame(maxWidth:.infinity)}}} }
 }
 private func weekday(_ key:String)->String{let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.dateFormat="yyyy-MM-dd";guard let d=f.date(from:key)else{return ""};f.locale=Locale(identifier:"zh_CN");f.dateFormat="EEEE";return f.string(from:d)}

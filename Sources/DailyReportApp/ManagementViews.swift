@@ -17,17 +17,28 @@ struct ProjectManagement:View {
     init(model: AppModel) {
         self.model = model
     }
-    var rows:[Project]{let q=ProjectNameNormalizer.key(search);let all=model.projects.filter{q.isEmpty || ProjectNameNormalizer.key($0.name+" "+$0.alias).contains(q)};return byUsage ? all:all.sorted{$0.display.localizedStandardCompare($1.display) == .orderedAscending}}
+    var rows: [Project] { ProjectManagementOrder.rows(model.projects, search: search, byUsage: byUsage) }
     var body:some View { VStack(alignment:.leading,spacing:12){ HStack{Text("项目管理").font(compact ? .title2.bold() : .largeTitle.bold());WindowZoomSpacer();Button{Task{await model.scan()}}label:{Label("刷新目录",systemImage:"arrow.clockwise").labelStyle(AdaptiveLabelStyle(compact:compact))}.help("刷新目录").disabled(model.root==nil);Button{newName="";showNew=true}label:{Label("新增项目",systemImage:"plus").labelStyle(AdaptiveLabelStyle(compact:compact))}.help("新增项目").buttonStyle(.borderedProminent)}; HStack{TextField("搜索项目",text:$search).textFieldStyle(.roundedBorder).frame(maxWidth:300);Toggle(isOn:$byUsage){Label("按使用次数排序",systemImage:"arrow.up.arrow.down").labelStyle(AdaptiveLabelStyle(compact:compact))}.toggleStyle(.checkbox).help("按使用次数排序");Spacer(minLength:0)}
-        if rows.isEmpty{ContentUnavailableView("暂无项目",systemImage:"folder",description:Text("可直接新建项目，也可在设置中选择项目目录。" )).frame(maxWidth:.infinity,maxHeight:.infinity)}else if compact { compactList } else{Table(rows){TableColumn("项目名称"){p in Text(p.name).lineLimit(1)};TableColumn("别名"){p in Text(p.alias.isEmpty ? "—":p.alias).lineLimit(1)};TableColumn("来源"){p in Text(p.source=="manual" ? "手动":"目录")}.width(min:45,ideal:60);TableColumn("使用次数"){p in Text("\(p.count)").monospacedDigit().lineLimit(1).frame(maxWidth:.infinity,alignment:.trailing)}.width(min:55,ideal:70);TableColumn("最近使用"){p in Text(p.last ?? "—").lineLimit(1)}.width(min:80,ideal:100);TableColumn("目录状态"){p in Text(p.directory.map{FileManager.default.fileExists(atPath:$0) ? "有效":"不可访问"} ?? "未关联").lineLimit(1)}.width(min:65,ideal:85);TableColumn("操作"){p in HStack(spacing:8){Button{edit=p}label:{Image(systemName:"pencil")}.help("编辑").accessibilityLabel("编辑项目");Button{var value=p;value.active.toggle();Task{await model.update(value)}}label:{Image(systemName:p.active ? "eye.slash":"eye")}.help(p.active ? "隐藏":"恢复");Button{deletion=p}label:{Image(systemName:"trash")}.help("删除项目")}.buttonStyle(.borderless)}.width(min:75,ideal:95)}}
+        if rows.isEmpty{ContentUnavailableView("暂无项目",systemImage:"folder",description:Text("可直接新建项目，也可在设置中选择项目目录。" )).frame(maxWidth:.infinity,maxHeight:.infinity)}else if compact { compactList } else{Table(rows){TableColumn("项目名称"){p in Text(p.name).lineLimit(1)};TableColumn("别名"){p in Text(p.alias.isEmpty ? "—":p.alias).lineLimit(1)};TableColumn("来源"){p in Text(p.source=="manual" ? "手动":"目录")}.width(min:45,ideal:60);TableColumn("使用次数"){p in Text("\(p.count)").monospacedDigit().lineLimit(1).frame(maxWidth:.infinity,alignment:.trailing)}.width(min:55,ideal:70);TableColumn("最近使用"){p in Text(p.last ?? "—").lineLimit(1)}.width(min:80,ideal:100);TableColumn("目录状态"){p in Text(p.directory.map{FileManager.default.fileExists(atPath:$0) ? "有效":"不可访问"} ?? "未关联").lineLimit(1)}.width(min:65,ideal:85);TableColumn("显示状态"){p in visibilityStatus(p)}.width(min:60,ideal:76);TableColumn("操作"){p in HStack(spacing:8){Button{edit=p}label:{Image(systemName:"pencil")}.help("编辑").accessibilityLabel("编辑项目");Button{var value=p;value.active.toggle();Task{await model.update(value)}}label:{Image(systemName:p.active ? "eye.slash":"eye")}.help(p.active ? "隐藏":"恢复");Button{deletion=p}label:{Image(systemName:"trash")}.help("删除项目")}.buttonStyle(.borderless)}.width(min:75,ideal:95)}}
     }.padding(Design.inset(for: width)).sheet(isPresented:$showNew){VStack(alignment:.leading,spacing:16){Text("新增项目").font(.headline);TextField("项目名称",text:$newName).onSubmit{create()};HStack{Spacer();Button("取消"){showNew=false};Button("创建"){create()}.buttonStyle(.borderedProminent).disabled(ProjectNameNormalizer.clean(newName)==nil)}}.padding(16).frame(width:min(360,max(280,width-24)))}.sheet(item:$edit){p in ProjectEdit(project:p){updated in Task{await model.update(updated)}}}.alert("删除项目？",isPresented:Binding(get:{deletion != nil},set:{if !$0{deletion=nil}})){Button("取消",role:.cancel){deletion=nil};Button("删除",role:.destructive){if let p=deletion{Task{await model.hide(p)}};deletion=nil}}message:{Text("项目将停用，历史日报及使用记录会保留。")}}
+    private func visibilityStatus(_ project: Project) -> some View {
+        Text(project.active ? "显示中" : "已隐藏")
+            .font(.caption)
+            .foregroundStyle(project.active ? Color.green : Color.secondary)
+            .lineLimit(1)
+            .accessibilityLabel(project.active ? "显示状态：显示中" : "显示状态：已隐藏")
+    }
+
     private var compactList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(rows) { p in
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(p.display).font(.body.weight(.medium)).lineLimit(1).help(p.display)
+                            HStack(spacing: 6) {
+                                Text(p.display).font(.body.weight(.medium)).lineLimit(1).help(p.display)
+                                visibilityStatus(p).fixedSize()
+                            }
                             Text([p.source == "manual" ? "手动" : "目录", p.last ?? "未使用", p.directory.map { FileManager.default.fileExists(atPath: $0) ? "有效" : "不可访问" } ?? "未关联"].joined(separator: " · "))
                                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }

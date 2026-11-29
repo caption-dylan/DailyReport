@@ -127,28 +127,35 @@ import UniformTypeIdentifiers
         return true
     }
     func importReport(_ imported: ImportedReport, for date: String) async -> Bool {
-        guard editing, selected == date, report.date == date, !busy else {
+        guard editing, selected == date, report.date == date,
+              LocalDay.editable(date, today: LocalDay.key()), !busy else {
             notify("当前日期不可编辑")
             return false
         }
         busy = true
         defer { busy = false }
+        // Finish any pre-existing edit before handing off the immutable snapshot.
         guard await flush() else { return false }
+        guard LocalDay.editable(date, today: LocalDay.key()) else {
+            notify("当前日期不可编辑")
+            return false
+        }
         do {
-            var resolved: [String: Project] = [:]
-            for group in imported.groups {
-                let key = ProjectNameNormalizer.key(group.name)
-                if resolved[key] == nil {
-                    resolved[key] = try await db.createProject(group.name)
+            let result = try await db.importReport(imported, into: report)
+            // The actor has already committed the report. Publish only final values,
+            // without scheduling another autosave or animating a large insertion.
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                if report != result.draft { report = result.draft }
+                if projects != result.projects { projects = result.projects }
+                if result.saved.groups.isEmpty {
+                    if reports[date] != nil { reports.removeValue(forKey: date) }
+                } else if reports[date] != result.saved {
+                    reports[date] = result.saved
                 }
-            }
-            let refreshed = try await db.projects()
-            if projects != refreshed { projects = refreshed }
-            let merged = ReportImporter.merge(imported.groups, into: report, resolvedProjects: resolved)
-            if merged != report {
-                report = merged
-                changed()
-                guard await flush() else { return false }
+                dirty = false
+                saving = "已自动保存"
             }
             notify("日报已识别并保存")
             return true

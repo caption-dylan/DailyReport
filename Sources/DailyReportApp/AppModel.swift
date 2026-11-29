@@ -158,8 +158,19 @@ import UniformTypeIdentifiers
         }
     }
 
+    var canClearReport: Bool {
+        guard page == .calendar, let selected, selected == report.date else { return false }
+        return LocalDay.editable(selected, today: today)
+    }
+
     func clearReport(for date: String) async {
-        guard editing, selected == date, report.date == date, !busy else { return }
+        // Revalidate against the actual local date, not just the periodic UI clock.
+        // A confirmation left open across midnight must not clear a read-only report.
+        guard canClearReport, selected == date, report.date == date,
+              LocalDay.editable(date, today: LocalDay.key()), !busy else {
+            notify("当前日报不可清空")
+            return
+        }
         busy = true
         defer { busy = false }
         report.groups.removeAll()

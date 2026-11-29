@@ -16,7 +16,7 @@ struct ReportEditor: View {
     var body: some View { VStack(spacing:0) {
         VStack(alignment:.leading,spacing:12) {
             HStack { Button("日历",systemImage:"chevron.left"){Task{await model.back()}}; Text(model.report.date).font(.title2.bold()); Text(weekday(model.report.date)).foregroundStyle(.secondary); WindowZoomSpacer(); Button(model.saving){Task{_=await model.flush()}}.buttonStyle(.plain).foregroundStyle(.secondary); Button("预览",systemImage:"eye"){preview=true}; Button("复制日报",systemImage:"document.on.document"){Task{await model.copy()}}.buttonStyle(.borderedProminent) }
-            HStack { Text("添加到").foregroundStyle(.secondary); Picker("添加目标",selection:$model.target){ForEach(DailyReportCore.Section.allCases,id:\.self){Text($0.title).tag($0)}}.pickerStyle(.segmented).labelsHidden().frame(width:220); Spacer(); Button("快速识别", systemImage: "text.viewfinder") { showImport = true }.help("粘贴日报文本，自动识别项目和工作记录").disabled(model.busy); Button("清空日报", systemImage: "trash", role: .destructive) { confirmClear = true }.disabled(model.busy || model.report.groups.isEmpty) }
+            HStack { Text("添加到").foregroundStyle(.secondary); Picker("添加目标",selection:$model.target){ForEach(DailyReportCore.Section.allCases,id:\.self){Text($0.title).tag($0)}}.pickerStyle(.segmented).labelsHidden().frame(width:220); Spacer(); Button("快速识别", systemImage: "text.viewfinder") { showImport = true }.help("粘贴日报文本，自动识别项目和工作记录").disabled(model.busy); Button(role: .destructive) { confirmClear = true } label: { Label("清空日报", systemImage: "trash") }.disabled(model.busy || model.report.groups.isEmpty) }
             FrequentProjects(model:model)
         }.padding(Design.padding).background(Color(nsColor:.windowBackgroundColor))
         Divider()

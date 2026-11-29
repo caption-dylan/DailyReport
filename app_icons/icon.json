@@ -1,0 +1,48 @@
+{
+  "fill": {
+    "solid": "srgb:0.16,0.49,0.90,1.0"
+  },
+  "groups": [
+    {
+      "name": "Calendar",
+      "layers": [
+        {
+          "image-name": "Foreground.png",
+          "name": "Calendar",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "name": "Blue background",
+      "layers": [
+        {
+          "image-name": "Background.png",
+          "name": "Background",
+          "glass": false
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

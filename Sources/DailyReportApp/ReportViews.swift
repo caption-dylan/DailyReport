@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import DailyReportCore
 
 struct ReportEditor: View {
@@ -6,6 +7,8 @@ struct ReportEditor: View {
     @FocusState private var focused:String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var preview = false
+    @State private var showImport = false
+    @State private var confirmClear = false
 
     init(model: AppModel) {
         self.model = model
@@ -13,7 +16,7 @@ struct ReportEditor: View {
     var body: some View { VStack(spacing:0) {
         VStack(alignment:.leading,spacing:12) {
             HStack { Button("日历",systemImage:"chevron.left"){Task{await model.back()}}; Text(model.report.date).font(.title2.bold()); Text(weekday(model.report.date)).foregroundStyle(.secondary); WindowZoomSpacer(); Button(model.saving){Task{_=await model.flush()}}.buttonStyle(.plain).foregroundStyle(.secondary); Button("预览",systemImage:"eye"){preview=true}; Button("复制日报",systemImage:"document.on.document"){Task{await model.copy()}}.buttonStyle(.borderedProminent) }
-            HStack { Text("添加到").foregroundStyle(.secondary); Picker("添加目标",selection:$model.target){ForEach(DailyReportCore.Section.allCases,id:\.self){Text($0.title).tag($0)}}.pickerStyle(.segmented).labelsHidden().frame(width:220); Spacer() }
+            HStack { Text("添加到").foregroundStyle(.secondary); Picker("添加目标",selection:$model.target){ForEach(DailyReportCore.Section.allCases,id:\.self){Text($0.title).tag($0)}}.pickerStyle(.segmented).labelsHidden().frame(width:220); Spacer(); Button("快速识别", systemImage: "text.viewfinder") { showImport = true }.help("粘贴日报文本，自动识别项目和工作记录").disabled(model.busy); Button("清空日报", systemImage: "trash", role: .destructive) { confirmClear = true }.disabled(model.busy || model.report.groups.isEmpty) }
             FrequentProjects(model:model)
         }.padding(Design.padding).background(Color(nsColor:.windowBackgroundColor))
         Divider()
@@ -30,6 +33,120 @@ struct ReportEditor: View {
         .onChange(of:model.focusGeneration){ _,_ in if let id=model.focusID{ if reduceMotion{proxy.scrollTo(id,anchor:.bottom)}else{withAnimation(.easeInOut(duration:0.2)){proxy.scrollTo(id,anchor:.bottom)}}; focused=id } }
         }
     }.sheet(isPresented:$preview){ VStack(alignment:.leading){ HStack{Text("日报预览").font(.title2.bold());Spacer();Button("复制日报"){Task{await model.copy()}};Button("关闭"){preview=false}}; ScrollView{Text(ReportTextFormatter.format(model.report)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)} }.padding(24).frame(minWidth:550,minHeight:500) }
+        .sheet(isPresented: $showImport) {
+            QuickReportImport(model: model, date: model.report.date, defaultSection: model.target)
+        }
+        .alert("清空日报？", isPresented: $confirmClear) {
+            Button("取消", role: .cancel) {}
+            Button("清空", role: .destructive) {
+                let date = model.report.date
+                focused = nil
+                Task { await model.clearReport(for: date) }
+            }
+        } message: {
+            Text("将清空 \(model.report.date) 的今日工作和明日计划。其他日期与项目库不会受影响。")
+        }
+    }
+}
+
+private struct QuickReportImport: View {
+    let model: AppModel
+    let date: String
+    let defaultSection: DailyReportCore.Section
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var parsed: ImportedReport?
+    @State private var error: String?
+    @State private var applying = false
+    @FocusState private var focused: Bool
+
+    init(model: AppModel, date: String, defaultSection: DailyReportCore.Section) {
+        self.model = model
+        self.date = date
+        self.defaultSection = defaultSection
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("快速识别日报").font(.title2.bold())
+            Text("目标日期：\(date) · 识别后追加至日报，不覆盖已有内容。")
+                .foregroundStyle(.secondary)
+            HStack {
+                Text("粘贴日报原文").font(.headline)
+                Spacer()
+                Button("从剪贴板粘贴", systemImage: "clipboard") {
+                    if let value = NSPasteboard.general.string(forType: .string) { text = value }
+                }.disabled(applying)
+            }
+            TextEditor(text: $text)
+                .font(.body)
+                .focused($focused)
+                .frame(minHeight: 220)
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text("[Baf2]\n1、处理线上问题\n2、测试接口\n\n明日计划：\n[其它]\n1、跟进问题")
+                            .foregroundStyle(.tertiary).padding(12).allowsHitTesting(false)
+                    }
+                }
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.secondary.opacity(0.25)))
+                .disabled(applying)
+                .onChange(of: text) { parsed = nil; error = nil }
+            if let parsed {
+                if let source = parsed.sourceDate, source != date {
+                    Label("原文日期 \(source)，将导入当前日期 \(date)。", systemImage: "calendar")
+                        .foregroundStyle(.secondary)
+                }
+                Text("已识别 \(parsed.groups.count) 个项目分组 · \(parsed.groups.reduce(0) { $0 + $1.lines.count }) 条记录")
+                    .font(.subheadline.weight(.medium))
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(parsed.groups.enumerated()), id: \.offset) { _, group in
+                            HStack {
+                                Text(group.name).lineLimit(1)
+                                Spacer()
+                                Text(group.section.title).foregroundStyle(.secondary)
+                                Text("\(group.lines.count) 条").monospacedDigit().foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }.frame(maxHeight: 110)
+            }
+            if let error {
+                Label(error, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.red)
+                    .font(.callout)
+            }
+            HStack {
+                Text("未指定区域时，默认添加到\(defaultSection.title)。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("取消") { dismiss() }.disabled(applying)
+                if let parsed {
+                    Button("确认导入") {
+                        applying = true
+                        Task {
+                            let success = await model.importReport(parsed, for: date)
+                            applying = false
+                            if success { dismiss() }
+                            else { error = "导入未完成，请检查保存状态后重试。" }
+                        }
+                    }.buttonStyle(.borderedProminent).disabled(applying)
+                } else {
+                    Button("识别") {
+                        do { parsed = try ReportImporter.parse(text, defaultSection: defaultSection); error = nil }
+                        catch let failure { error = failure.localizedDescription }
+                    }.buttonStyle(.borderedProminent)
+                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || applying)
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 580)
+        .interactiveDismissDisabled(applying)
+        .onAppear { focused = true }
     }
 }
 // Isolate each editor so typing in one project does not rebuild other text editors.

@@ -36,7 +36,7 @@ enum Design {
     static let padding: CGFloat = 24
     static let spacing: CGFloat = 12
     static let radius: CGFloat = 8
-    static let compactThreshold: CGFloat = 560
+    static let compactThreshold: CGFloat = 660
     static let sidebarThreshold: CGFloat = 780
     static let tableThreshold: CGFloat = 720
 

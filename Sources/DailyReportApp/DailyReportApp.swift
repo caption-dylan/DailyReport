@@ -15,8 +15,9 @@ import DailyReportCore
     var body: some Scene {
         WindowGroup("DailyReport", id:"main") {
             Group { if let model { RootView(model:model).preferredColorScheme(model.colorScheme) } else if let failure { ContentUnavailableView("无法打开数据库",systemImage:"exclamationmark.triangle",description:Text(failure)) } else { ProgressView().task { boot() } } }
-                .frame(minWidth:780,minHeight:540)
+                .frame(minWidth:350,minHeight:540)
         }.defaultSize(width:1180,height:780)
+        .windowResizability(.contentMinSize)
         .windowBackgroundDragBehavior(.enabled)
         .commands {
             CommandGroup(replacing:.newItem) { Button("填写今日日报") { if let model { Task { await model.open(model.today) } } }.keyboardShortcut("n") }
@@ -31,18 +32,121 @@ import DailyReportCore
     }
     @MainActor private func boot() { guard model == nil else{return}; do { let base=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("DailyReport"); let m=AppModel(db:try DatabaseManager(url:base.appendingPathComponent("DailyReport.sqlite"))); model=m; delegate.model=m; Task{await m.start()} } catch { failure=error.localizedDescription } }
 }
-enum Design { static let padding:CGFloat=24, spacing:CGFloat=12, radius:CGFloat=8 }
+enum Design {
+    static let padding: CGFloat = 24
+    static let spacing: CGFloat = 12
+    static let radius: CGFloat = 8
+    static let compactThreshold: CGFloat = 660
+    static let sidebarThreshold: CGFloat = 780
+    static let tableThreshold: CGFloat = 720
+
+    static func inset(for width: CGFloat) -> CGFloat {
+        width < compactThreshold ? 12 : padding
+    }
+}
+
+private struct ContentWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 900
+}
+
+extension EnvironmentValues {
+    var reportContentWidth: CGFloat {
+        get { self[ContentWidthKey.self] }
+        set { self[ContentWidthKey.self] = newValue }
+    }
+}
+
 struct RootView: View {
-    @Bindable var model:AppModel
+    @Bindable var model: AppModel
+
     var body: some View {
-        NavigationSplitView { List { ForEach(AppModel.Page.allCases,id:\.self) { page in Button { Task{await model.navigate(page)} } label:{ Label(page.rawValue,systemImage:page.icon).frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,5).contentShape(Rectangle()) }.buttonStyle(.plain).listRowBackground(model.page == page ? Color.accentColor.opacity(0.14):Color.clear) } }.navigationSplitViewColumnWidth(min:165,ideal:185,max:220) } detail: {
-            Group { switch model.page { case .calendar: if model.selected == nil { CalendarView(model:model) } else if model.editing { ReportEditor(model:model).id(model.selected) } else { ReportDetail(model:model) }; case .projects: ProjectManagement(model:model); case .settings: SettingsView(model:model) } }.frame(maxWidth:.infinity,maxHeight:.infinity)
-        }.toolbar(removing: .sidebarToggle)
+        GeometryReader { geometry in
+            if geometry.size.width < Design.sidebarThreshold {
+                // Use a compact native navigation selector, not a squeezed split view.
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        ForEach(AppModel.Page.allCases, id: \.self) { page in
+                            Button {
+                                Task { await model.navigate(page) }
+                            } label: {
+                                Image(systemName: page.icon)
+                                    .frame(minWidth: 32, minHeight: 28)
+                                    .foregroundStyle(model.page == page ? Color.accentColor : Color.primary)
+                                    .background(model.page == page ? Color.accentColor.opacity(0.12) : Color.clear,
+                                                in: RoundedRectangle(cornerRadius: 6))
+                            }
+                            .buttonStyle(.plain)
+                            .help(page.rawValue)
+                            .accessibilityLabel(page.rawValue)
+                            .accessibilityAddTraits(model.page == page ? .isSelected : [])
+                        }
+                        WindowZoomSpacer()
+                        Text(model.page.rawValue).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                    Divider()
+                    detail
+                }
+            } else {
+                NavigationSplitView {
+                    List {
+                        ForEach(AppModel.Page.allCases, id: \.self) { page in
+                            Button {
+                                Task { await model.navigate(page) }
+                            } label: {
+                                Label(page.rawValue, systemImage: page.icon)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 5)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .listRowBackground(model.page == page ? Color.accentColor.opacity(0.14) : Color.clear)
+                        }
+                    }
+                    .navigationSplitViewColumnWidth(min: 165, ideal: 185, max: 220)
+                } detail: {
+                    detail
+                }
+                .toolbar(removing: .sidebarToggle)
+            }
+        }
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .overlay(alignment:.bottom) { if let toast=model.toast { Label(toast,systemImage:"info.circle").padding(12).background(.regularMaterial,in:RoundedRectangle(cornerRadius:10)).padding(.bottom,20).accessibilityAddTraits(.updatesFrequently) } }
-        .task { while !Task.isCancelled { try? await Task.sleep(for:.seconds(15)); if !Task.isCancelled { await model.tick() } } }
-        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in Task{await model.tick()} }
+        .overlay(alignment: .bottom) {
+            if let toast = model.toast {
+                Label(toast, systemImage: "info.circle").padding(12)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                    .padding(.horizontal, 12).padding(.bottom, 20)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                if !Task.isCancelled { await model.tick() }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.tick() }
+        }
+    }
+
+    private var detail: some View {
+        GeometryReader { geometry in
+            Group {
+                switch model.page {
+                case .calendar:
+                    if model.selected == nil { CalendarView(model: model) }
+                    else if model.editing { ReportEditor(model: model).id(model.selected) }
+                    else { ReportDetail(model: model) }
+                case .projects: ProjectManagement(model: model)
+                case .settings: SettingsView(model: model)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(\.reportContentWidth, geometry.size.width)
+        }
     }
 }
 struct HoverButton: ViewModifier { @State private var hover=false; func body(content:Content)->some View { content.background(hover ? Color.primary.opacity(0.06):Color.clear,in:RoundedRectangle(cornerRadius:Design.radius)).onHover{hover=$0} } }
@@ -56,5 +160,18 @@ struct WindowZoomSpacer: View {
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { NSApp.keyWindow?.zoom(nil) }
             .simultaneousGesture(WindowDragGesture())
+    }
+}
+
+
+/// Keep the accessible label even when only the symbol fits.
+struct AdaptiveLabelStyle: LabelStyle {
+    let compact: Bool
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if compact {
+            Label(configuration).labelStyle(.iconOnly)
+        } else {
+            Label(configuration).labelStyle(.titleAndIcon)
+        }
     }
 }

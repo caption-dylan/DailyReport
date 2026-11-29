@@ -18,3 +18,36 @@ import DailyReportCore
 #Preview("项目管理") { ProjectManagement(model:previewModel(populated:true)).frame(width:980,height:720) }
 #Preview("设置 · 无目录") { SettingsView(model:previewModel()).frame(width:980,height:720) }
 #Preview("搜索项目") { ProjectPicker(model:previewModel(populated:true)) }
+
+
+#Preview("350pt · 日历") {
+    RootView(model: previewModel()).frame(width: 350, height: 540)
+}
+#Preview("350pt · 日报编辑") {
+    ReportEditor(model: previewModel(populated: true))
+        .environment(\.reportContentWidth, 350)
+        .frame(width: 350, height: 540)
+}
+#Preview("350pt · 历史详情") {
+    ReportDetail(model: previewModel(populated: true))
+        .environment(\.reportContentWidth, 350)
+        .frame(width: 350, height: 540)
+}
+#Preview("350pt · 项目管理") {
+    ProjectManagement(model: previewModel(populated: true))
+        .environment(\.reportContentWidth, 350)
+        .frame(width: 350, height: 540)
+}
+#Preview("350pt · 设置 · 深色") {
+    SettingsView(model: previewModel())
+        .environment(\.reportContentWidth, 350)
+        .frame(width: 350, height: 540)
+        .preferredColorScheme(.dark)
+}
+#Preview("350pt · 搜索项目") {
+    ProjectPicker(model: previewModel(populated: true))
+        .environment(\.reportContentWidth, 350)
+}
+#Preview("1180pt · 默认窗口") {
+    RootView(model: previewModel()).frame(width: 1180, height: 780)
+}

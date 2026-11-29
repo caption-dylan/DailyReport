@@ -4,6 +4,8 @@ import DailyReportCore
 
 struct ReportEditor: View {
     @Bindable var model:AppModel
+    @Environment(\.reportContentWidth) private var width
+    private var compact: Bool { width < Design.compactThreshold }
     @FocusState private var focused:String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var preview = false
@@ -15,10 +17,40 @@ struct ReportEditor: View {
     }
     var body: some View { VStack(spacing:0) {
         VStack(alignment:.leading,spacing:12) {
-            HStack { Button("日历",systemImage:"chevron.left"){Task{await model.back()}}; Text(model.report.date).font(.title2.bold()); Text(weekday(model.report.date)).foregroundStyle(.secondary); WindowZoomSpacer(); Button(model.saving){Task{_=await model.flush()}}.buttonStyle(.plain).foregroundStyle(.secondary); Button("预览",systemImage:"eye"){preview=true}; Button("复制日报",systemImage:"document.on.document"){Task{await model.copy()}}.buttonStyle(.borderedProminent) }
-            HStack { Text("添加到").foregroundStyle(.secondary); Picker("添加目标",selection:$model.target){ForEach(DailyReportCore.Section.allCases,id:\.self){Text($0.title).tag($0)}}.pickerStyle(.segmented).labelsHidden().frame(width:220); Spacer(); Button("快速识别", systemImage: "text.viewfinder") { showImport = true }.help("粘贴日报文本，自动识别项目和工作记录").disabled(model.busy); if model.canClearReport { Button(role: .destructive) { clearDate = model.report.date } label: { Label("清空日报", systemImage: "trash") }.disabled(model.busy || model.report.groups.isEmpty) } }
+            if compact {
+                HStack(spacing: 6) {
+                    Button { Task { await model.back() } } label: { Image(systemName: "chevron.left") }
+                        .help("返回日历").accessibilityLabel("返回日历")
+                    Text(model.report.date).font(.headline).lineLimit(1)
+                    WindowZoomSpacer()
+                    Button { Task { _ = await model.flush() } } label: {
+                        Image(systemName: model.dirty ? "arrow.trianglehead.clockwise.rotate.90" : "checkmark.circle")
+                    }.buttonStyle(.plain).help(model.saving).accessibilityLabel(model.saving)
+                    Button { preview = true } label: { Image(systemName: "eye") }
+                        .help("预览").accessibilityLabel("预览")
+                    Button { Task { await model.copy() } } label: { Image(systemName: "document.on.document") }
+                        .buttonStyle(.borderedProminent).help("复制日报").accessibilityLabel("复制日报")
+                }
+            } else {
+                HStack { Button("日历",systemImage:"chevron.left"){Task{await model.back()}}; Text(model.report.date).font(.title2.bold()); Text(weekday(model.report.date)).foregroundStyle(.secondary); WindowZoomSpacer(); Button(model.saving){Task{_=await model.flush()}}.buttonStyle(.plain).foregroundStyle(.secondary); Button("预览",systemImage:"eye"){preview=true}; Button("复制日报",systemImage:"document.on.document"){Task{await model.copy()}}.buttonStyle(.borderedProminent) }
+            }
+            HStack(spacing: 8) {
+                if !compact { Text("添加到").foregroundStyle(.secondary) }
+                Picker("添加目标", selection: $model.target) {
+                    ForEach(DailyReportCore.Section.allCases, id: \.self) { Text($0.title).tag($0) }
+                }.pickerStyle(.segmented).labelsHidden().frame(width: compact ? 156 : 220)
+                Spacer(minLength: 0)
+                Button { showImport = true } label: {
+                    Label("快速识别", systemImage: "text.viewfinder").labelStyle(AdaptiveLabelStyle(compact: compact))
+                }.help("快速识别日报").disabled(model.busy)
+                if model.canClearReport {
+                    Button(role: .destructive) { clearDate = model.report.date } label: {
+                        Label("清空日报", systemImage: "trash").labelStyle(AdaptiveLabelStyle(compact: compact))
+                    }.help("清空日报").disabled(model.busy || model.report.groups.isEmpty)
+                }
+            }
             FrequentProjects(model:model)
-        }.padding(Design.padding).background(Color(nsColor:.windowBackgroundColor))
+        }.padding(Design.inset(for: width)).background(Color(nsColor:.windowBackgroundColor))
         Divider()
         ScrollViewReader { proxy in
             ScrollView {
@@ -53,13 +85,13 @@ struct ReportEditor: View {
                         }
                     }
                 }
-                .padding(Design.padding)
+                .padding(Design.inset(for: width))
                 .frame(maxWidth: 850)
                 .frame(maxWidth: .infinity)
             }
         .onChange(of:model.focusGeneration){ _,_ in if let id=model.focusID{ if reduceMotion{proxy.scrollTo(id,anchor:.bottom)}else{withAnimation(.easeInOut(duration:0.2)){proxy.scrollTo(id,anchor:.bottom)}}; focused=id } }
         }
-    }.sheet(isPresented:$preview){ VStack(alignment:.leading){ HStack{Text("日报预览").font(.title2.bold());Spacer();Button("复制日报"){Task{await model.copy()}};Button("关闭"){preview=false}}; ScrollView{Text(ReportTextFormatter.format(model.report)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)} }.padding(24).frame(minWidth:550,minHeight:500) }
+    }.sheet(isPresented:$preview){ VStack(alignment:.leading){ HStack{Text("日报预览").font(.title2.bold());Spacer();Button("复制日报"){Task{await model.copy()}};Button("关闭"){preview=false}}; ScrollView{Text(ReportTextFormatter.format(model.report)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)} }.padding(compact ? 12 : 24).frame(width: min(620, max(300, width - 24)), height: 410) }
         .sheet(isPresented: $showImport) {
             QuickReportImport(model: model, date: model.report.date, defaultSection: model.target)
         }
@@ -86,6 +118,8 @@ private struct QuickReportImport: View {
     let model: AppModel
     let date: String
     let defaultSection: DailyReportCore.Section
+    @Environment(\.reportContentWidth) private var width
+    private var compact: Bool { width < Design.compactThreshold }
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var parsed: ImportedReport?
@@ -100,6 +134,7 @@ private struct QuickReportImport: View {
     }
 
     var body: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 12) {
             Text("快速识别日报").font(.title2.bold())
             Text("目标日期：\(date) · 识别后追加至日报，不覆盖已有内容。")
@@ -107,14 +142,16 @@ private struct QuickReportImport: View {
             HStack {
                 Text("粘贴日报原文").font(.headline)
                 Spacer()
-                Button("从剪贴板粘贴", systemImage: "clipboard") {
+                Button {
                     if let value = NSPasteboard.general.string(forType: .string) { text = value }
-                }.disabled(applying)
+                } label: {
+                    Label("从剪贴板粘贴", systemImage: "clipboard").labelStyle(AdaptiveLabelStyle(compact: compact))
+                }.help("从剪贴板粘贴").disabled(applying)
             }
             TextEditor(text: $text)
                 .font(.body)
                 .focused($focused)
-                .frame(minHeight: 220)
+                .frame(height: compact ? 145 : 220)
                 .scrollContentBackground(.hidden)
                 .padding(6)
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
@@ -152,9 +189,9 @@ private struct QuickReportImport: View {
                     .foregroundStyle(.red)
                     .font(.callout)
             }
+            Text("未指定区域时，默认添加到\(defaultSection.title)。")
+                .font(.caption).foregroundStyle(.secondary)
             HStack {
-                Text("未指定区域时，默认添加到\(defaultSection.title)。")
-                    .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("取消") { dismiss() }.disabled(applying)
                 if let parsed {
@@ -189,8 +226,9 @@ private struct QuickReportImport: View {
                 }
             }
         }
-        .padding(24)
-        .frame(width: 580)
+        .padding(compact ? 12 : 24)
+        }
+        .frame(width: min(580, max(300, width - 24)), height: compact ? 440 : 560)
         .interactiveDismissDisabled(applying)
         .onAppear { focused = true }
     }
@@ -209,7 +247,7 @@ private struct ReportEditorRow: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(group.name).font(.headline)
+                Text(group.name).font(.headline).lineLimit(1).truncationMode(.tail).help(group.name)
                 Spacer()
                 Button { model.move(group.id, -1) } label: { Image(systemName: "chevron.up") }
                     .help("上移项目").accessibilityLabel("上移项目")
@@ -247,6 +285,8 @@ private struct ReportEditorRow: View, Equatable {
 
 struct FrequentProjects: View {
     @Bindable var model: AppModel
+    @Environment(\.reportContentWidth) private var width
+    private var compact: Bool { width < Design.compactThreshold }
 
     private let chipWidth: CGFloat = 136
     private let chipSpacing: CGFloat = 6
@@ -254,7 +294,7 @@ struct FrequentProjects: View {
     var body: some View {
         let candidates = Array(model.available.prefix(model.frequent))
         HStack(spacing: 8) {
-            Text("常用项目").font(.subheadline.weight(.medium)).fixedSize()
+            if !compact { Text("常用项目").font(.subheadline.weight(.medium)).fixedSize() }
             GeometryReader { geometry in
                 let capacity = max(0, Int((geometry.size.width + chipSpacing) / (chipWidth + chipSpacing)))
                 HStack(spacing: chipSpacing) {
@@ -275,7 +315,7 @@ struct FrequentProjects: View {
                 }
                 .frame(maxHeight: .infinity, alignment: .center)
             }.frame(height: 28)
-            Button("搜索项目", systemImage: "magnifyingglass") { model.picker.toggle() }
+            Button { model.picker.toggle() } label: { Label("搜索项目", systemImage: "magnifyingglass").labelStyle(AdaptiveLabelStyle(compact: compact)) }
                 .fixedSize()
                 .popover(isPresented: $model.picker, arrowEdge: .bottom) { ProjectPicker(model: model) }
                 .help("搜索或创建项目 ⌘⇧A")
@@ -312,6 +352,7 @@ struct ProjectPicker: View {
     }
 
     let model: AppModel
+    @Environment(\.reportContentWidth) private var width
     @State private var query = ""
     @State private var index = 0
     @State private var entries: [SearchEntry] = []
@@ -411,7 +452,7 @@ struct ProjectPicker: View {
             }.frame(height: 310)
         }
         .padding(12)
-        .frame(width: 390)
+        .frame(width: min(390, max(280, width - 24)))
         .onAppear { focused = true }
         .onChange(of: model.available) { _, projects in
             if query.isEmpty {
@@ -425,8 +466,42 @@ struct ProjectPicker: View {
         .onExitCommand { model.picker = false }
     }
 }
-struct ReportDetail:View {
-    var model:AppModel
-    var body:some View { VStack(alignment:.leading,spacing:0){HStack{Button("日历",systemImage:"chevron.left"){Task{await model.back()}};Text(model.report.date).font(.title2.bold());Text(weekday(model.report.date)).foregroundStyle(.secondary);WindowZoomSpacer();Text("\(model.report.projectCount) 个项目 · \(model.report.itemCount) 条记录").foregroundStyle(.secondary);Button("复制日报",systemImage:"document.on.document"){Task{await model.copy()}}.buttonStyle(.borderedProminent).disabled(model.report.valid.isEmpty)}.padding(24);Divider();if model.report.valid.isEmpty{ContentUnavailableView("当天暂无日报记录",systemImage:"doc.text").frame(maxWidth:.infinity,maxHeight:.infinity)}else{ScrollView{Text(ReportTextFormatter.format(model.report)).font(.body).lineSpacing(6).textSelection(.enabled).frame(maxWidth:720,alignment:.leading).padding(30).frame(maxWidth:.infinity)}}} }
+struct ReportDetail: View {
+    var model: AppModel
+    @Environment(\.reportContentWidth) private var width
+    private var compact: Bool { width < Design.compactThreshold }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Button { Task { await model.back() } } label: {
+                    Label("日历", systemImage: "chevron.left").labelStyle(AdaptiveLabelStyle(compact: compact))
+                }.help("返回日历")
+                Text(model.report.date).font(compact ? .headline : .title2.bold()).lineLimit(1)
+                if !compact { Text(weekday(model.report.date)).foregroundStyle(.secondary) }
+                WindowZoomSpacer()
+                if !compact { summary }
+                Button { Task { await model.copy() } } label: {
+                    Label("复制日报", systemImage: "document.on.document").labelStyle(AdaptiveLabelStyle(compact: compact))
+                }.buttonStyle(.borderedProminent).disabled(model.report.valid.isEmpty).help("复制日报")
+            }.padding(Design.inset(for: width))
+            if compact { summary.padding(.horizontal, 12).padding(.bottom, 8) }
+            Divider()
+            if model.report.valid.isEmpty {
+                ContentUnavailableView("当天暂无日报记录", systemImage: "doc.text")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    Text(ReportTextFormatter.format(model.report)).font(.body).lineSpacing(6)
+                        .textSelection(.enabled).frame(maxWidth: 720, alignment: .leading)
+                        .padding(compact ? 12 : 30).frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+    private var summary: some View {
+        Text("\(model.report.projectCount) 个项目 · \(model.report.itemCount) 条记录")
+            .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+    }
 }
 private func weekday(_ key:String)->String{let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.dateFormat="yyyy-MM-dd";guard let d=f.date(from:key)else{return ""};f.locale=Locale(identifier:"zh_CN");f.dateFormat="EEEE";return f.string(from:d)}

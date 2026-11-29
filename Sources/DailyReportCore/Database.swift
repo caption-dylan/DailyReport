@@ -19,7 +19,8 @@ private final class Connection: @unchecked Sendable {
 }
 public actor DatabaseManager {
     private let db: Connection
-    public let url: URL
+    // Immutable, Sendable metadata; reading the path does not access SQLite.
+    public nonisolated let url: URL
     public init(url: URL) throws {
         self.url=url; try FileManager.default.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true); let c=try Connection(url.path); db=c
         try c.script("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")

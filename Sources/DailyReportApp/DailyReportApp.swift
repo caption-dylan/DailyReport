@@ -162,3 +162,16 @@ struct WindowZoomSpacer: View {
             .simultaneousGesture(WindowDragGesture())
     }
 }
+
+
+/// Keep the accessible label even when only the symbol fits.
+struct AdaptiveLabelStyle: LabelStyle {
+    let compact: Bool
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if compact {
+            Label(configuration).labelStyle(.iconOnly)
+        } else {
+            Label(configuration).labelStyle(.titleAndIcon)
+        }
+    }
+}

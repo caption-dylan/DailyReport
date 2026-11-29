@@ -34,8 +34,9 @@ struct RootView: View {
     @Bindable var model:AppModel
     var body: some View {
         NavigationSplitView { List { ForEach(AppModel.Page.allCases,id:\.self) { page in Button { Task{await model.navigate(page)} } label:{ Label(page.rawValue,systemImage:page.icon).frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,5).contentShape(Rectangle()) }.buttonStyle(.plain).listRowBackground(model.page == page ? Color.accentColor.opacity(0.14):Color.clear) } }.navigationSplitViewColumnWidth(min:165,ideal:185,max:220) } detail: {
-            Group { switch model.page { case .calendar: if model.selected == nil { CalendarView(model:model) } else if model.editing { ReportEditor(model:model).id(model.report.date) } else { ReportDetail(model:model) }; case .projects: ProjectManagement(model:model); case .settings: SettingsView(model:model) } }.frame(maxWidth:.infinity,maxHeight:.infinity)
-        }.overlay(alignment:.bottom) { if let toast=model.toast { Label(toast,systemImage:"info.circle").padding(12).background(.regularMaterial,in:RoundedRectangle(cornerRadius:10)).padding(.bottom,20).accessibilityAddTraits(.updatesFrequently) } }
+            Group { switch model.page { case .calendar: if model.selected == nil { CalendarView(model:model) } else if model.editing { ReportEditor(model:model).id(model.selected) } else { ReportDetail(model:model) }; case .projects: ProjectManagement(model:model); case .settings: SettingsView(model:model) } }.frame(maxWidth:.infinity,maxHeight:.infinity)
+        }.toolbar(removing: .sidebarToggle)
+        .overlay(alignment:.bottom) { if let toast=model.toast { Label(toast,systemImage:"info.circle").padding(12).background(.regularMaterial,in:RoundedRectangle(cornerRadius:10)).padding(.bottom,20).accessibilityAddTraits(.updatesFrequently) } }
         .task { while !Task.isCancelled { try? await Task.sleep(for:.seconds(15)); if !Task.isCancelled { await model.tick() } } }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in Task{await model.tick()} }
     }

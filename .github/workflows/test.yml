@@ -1,0 +1,11 @@
+name: macOS build and tests
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - run: swift build
+      - run: swift test
+      - run: bash scripts/package.sh

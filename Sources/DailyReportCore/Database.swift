@@ -14,7 +14,7 @@ private final class Connection: @unchecked Sendable {
         for (i,arg) in args.enumerated() { let rc = arg.map { sqlite3_bind_text(st,Int32(i+1),$0,-1,transient) } ?? sqlite3_bind_null(st,Int32(i+1)); guard rc == SQLITE_OK else { throw error() } }
         var rows:[[String?]]=[]; while true { switch sqlite3_step(st) { case SQLITE_DONE: return rows; case SQLITE_ROW: rows.append((0..<sqlite3_column_count(st)).map { sqlite3_column_text(st,$0).map { String(cString:$0) } }); default: throw error() } }
     }
-    func transaction(_ body: () throws -> Void) throws { try script("BEGIN IMMEDIATE"); do { try body(); try script("COMMIT") } catch { try? script("ROLLBACK"); throw error } }
+    func transaction<T>(_ body: () throws -> T) throws -> T { try script("BEGIN IMMEDIATE"); do { let result = try body(); try script("COMMIT"); return result } catch { try? script("ROLLBACK"); throw error } }
     func copy(to dest: Connection) throws { guard let backup=sqlite3_backup_init(dest.handle,"main",handle,"main") else { throw dest.error() }; let rc=sqlite3_backup_step(backup,-1); let finish=sqlite3_backup_finish(backup); guard rc == SQLITE_DONE, finish == SQLITE_OK else { throw dest.error() } }
 }
 public actor DatabaseManager {
@@ -49,12 +49,77 @@ public actor DatabaseManager {
     public func updateProject(_ p: Project) throws { guard let name=ProjectNameNormalizer.clean(p.name), p.alias.isEmpty || ProjectNameNormalizer.clean(p.alias) != nil else { throw DatabaseError("名称无效") }; let alias=p.alias.isEmpty ? "" : ProjectNameNormalizer.clean(p.alias)!; let all=try projects(); let keys=[name,alias].filter{ !$0.isEmpty }.map(ProjectNameNormalizer.key); guard !all.contains(where: { $0.id != p.id && ([ $0.name,$0.alias ].filter{ !$0.isEmpty }.map(ProjectNameNormalizer.key).contains(where:keys.contains)) }) else { throw DatabaseError("项目名称或别名已存在") }; try db.query("UPDATE project SET name=?,normalized_name=?,alias=?,directory_path=?,source_type=?,is_active=?,update_time=CURRENT_TIMESTAMP WHERE id=?",[name,ProjectNameNormalizer.key(name),alias,p.directory,p.source,p.active ? "1":"0",p.id]) }
     public func deleteProject(_ id: String) throws { try db.query("UPDATE project SET is_active=0,update_time=CURRENT_TIMESTAMP WHERE id=?",[id]) }
     public func save(_ report: Report) throws {
+        _ = try db.transaction { try writeReport(report) }
+    }
+
+    // The caller owns the transaction. Normalize each group's records only once.
+    private func writeReport(_ report: Report) throws -> Report {
+        let groups = report.groups.compactMap { group -> (ReportGroup, [String])? in
+            let items = group.items
+            return items.isEmpty ? nil : (group, items)
+        }
+        let existing = try db.query("SELECT id FROM daily_report WHERE report_date=?", [report.date]).first?[0]
+        if groups.isEmpty {
+            if let existing { try db.query("DELETE FROM daily_report WHERE id=?", [existing]) }
+            return Report(date: report.date)
+        }
+        let id = existing ?? UUID().uuidString
+        try db.query("INSERT INTO daily_report(id,report_date) VALUES(?,?) ON CONFLICT(report_date) DO UPDATE SET update_time=CURRENT_TIMESTAMP", [id, report.date])
+        try db.query("DELETE FROM daily_report_project WHERE report_id=?", [id])
+        var saved: [ReportGroup] = []
+        for (n, pair) in groups.enumerated() {
+            let (group, items) = pair
+            try db.query("INSERT INTO daily_report_project(id,report_id,project_id,project_name,section_type,sort_num) VALUES(?,?,?,?,?,?)", [group.id,id,group.projectID,group.name,String(group.section.rawValue),String(n)])
+            for (i, item) in items.enumerated() {
+                try db.query("INSERT INTO daily_report_item(id,report_project_id,content,sort_num) VALUES(?,?,?,?)", [UUID().uuidString,group.id,item,String(i)])
+            }
+            var normalized = group
+            normalized.text = items.joined(separator: "\n")
+            saved.append(normalized)
+        }
+        return Report(date: report.date, groups: Section.allCases.flatMap { section in saved.filter { $0.section == section } })
+    }
+
+    /// Resolve projects, merge text and persist atomically on the database actor.
+    /// The draft must have been flushed by the caller before importing.
+    public func importReport(_ imported: ImportedReport, into draft: Report) throws -> (draft: Report, saved: Report, projects: [Project]) {
         try db.transaction {
-            let existing=try db.query("SELECT id FROM daily_report WHERE report_date=?",[report.date]).first?[0]
-            if report.valid.isEmpty { if let existing { try db.query("DELETE FROM daily_report WHERE id=?",[existing]) }; return }
-            let id=existing ?? UUID().uuidString
-            try db.query("INSERT INTO daily_report(id,report_date) VALUES(?,?) ON CONFLICT(report_date) DO UPDATE SET update_time=CURRENT_TIMESTAMP",[id,report.date]); try db.query("DELETE FROM daily_report_project WHERE report_id=?",[id])
-            for (n,g) in report.valid.enumerated() { try db.query("INSERT INTO daily_report_project(id,report_id,project_id,project_name,section_type,sort_num) VALUES(?,?,?,?,?,?)",[g.id,id,g.projectID,g.name,String(g.section.rawValue),String(n)]); for (i,item) in g.items.enumerated() { try db.query("INSERT INTO daily_report_item(id,report_project_id,content,sort_num) VALUES(?,?,?,?)",[UUID().uuidString,g.id,item,String(i)]) } }
+            let catalog = try db.query("SELECT id,name,alias,directory_path,source_type,is_active FROM project").map {
+                Project(id: $0[0]!, name: $0[1]!, alias: $0[2]!, directory: $0[3], source: $0[4]!, active: $0[5] == "1")
+            }
+            var byID: [String: Project] = [:]
+            var byName: [String: Set<String>] = [:]
+            for project in catalog {
+                byID[project.id] = project
+                for name in [project.name, project.alias] where !name.isEmpty {
+                    byName[ProjectNameNormalizer.key(name), default: []].insert(project.id)
+                }
+            }
+            var resolved: [String: Project] = [:]
+            for group in imported.groups {
+                let key = ProjectNameNormalizer.key(group.name)
+                if resolved[key] != nil { continue }
+                let matches = byName[key] ?? []
+                guard matches.count <= 1 else { throw DatabaseError("项目名称冲突：\(group.name)") }
+                var project: Project
+                if let id = matches.first, let existing = byID[id] {
+                    project = existing
+                    if !project.active {
+                        try db.query("UPDATE project SET is_active=1,update_time=CURRENT_TIMESTAMP WHERE id=?", [id])
+                        project.active = true
+                        byID[id] = project
+                    }
+                } else {
+                    project = Project(name: group.name)
+                    try db.query("INSERT INTO project(id,name,normalized_name,alias,directory_path,source_type,is_active) VALUES(?,?,?,?,?,?,1)", [project.id,project.name,key,project.alias,project.directory,project.source])
+                    byID[project.id] = project
+                    byName[key, default: []].insert(project.id)
+                }
+                resolved[key] = project
+            }
+            let merged = ReportImporter.merge(imported.groups, into: draft, resolvedProjects: resolved)
+            let saved = merged == draft ? try report(draft.date) : try writeReport(merged)
+            return (merged, saved, try projects())
         }
     }
     public func report(_ date: String) throws -> Report { let groups=try db.query("SELECT g.id,g.project_id,g.project_name,g.section_type FROM daily_report_project g JOIN daily_report r ON r.id=g.report_id WHERE r.report_date=? ORDER BY g.section_type,g.sort_num",[date]); return Report(date:date,groups:try groups.map { g in let items=try db.query("SELECT content FROM daily_report_item WHERE report_project_id=? ORDER BY sort_num",[g[0]]).compactMap{$0[0]}; return ReportGroup(id:g[0]!,projectID:g[1]!,name:g[2]!,section:Section(rawValue:Int(g[3]!)!)!,text:items.joined(separator:"\n")) }) }

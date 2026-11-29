@@ -20,16 +20,43 @@ struct ReportEditor: View {
             FrequentProjects(model:model)
         }.padding(Design.padding).background(Color(nsColor:.windowBackgroundColor))
         Divider()
-        ScrollViewReader { proxy in ScrollView { VStack(alignment:.leading,spacing:20) { ForEach(DailyReportCore.Section.allCases,id:\.self){section in
-            VStack(alignment:.leading,spacing:12){ HStack{Text(section.title).font(.title3.bold()); Spacer(); Text("\(model.report.groups.filter{$0.section==section}.count) 个项目").foregroundStyle(.secondary).font(.caption)}
-                if !model.report.groups.contains(where:{$0.section==section}) { Button {model.target=section;model.picker=true} label:{Label("添加项目",systemImage:"plus.circle").frame(maxWidth:.infinity,alignment:.leading).padding(16)}.buttonStyle(.plain).foregroundStyle(.secondary).overlay(RoundedRectangle(cornerRadius:8).strokeBorder(.secondary.opacity(0.25),style:StrokeStyle(lineWidth:1,dash:[4]))) }
-                ForEach(model.report.groups.filter { $0.section == section }) { group in
-                    ReportEditorRow(group: group, model: model, focused: $focused, isFocused: focused == group.id)
-                        .equatable()
-                        .id(group.id)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    ForEach(DailyReportCore.Section.allCases, id: \.self) { section in
+                        let groups = model.report.groups.filter { $0.section == section }
+                        HStack {
+                            Text(section.title).font(.title3.bold())
+                            Spacer()
+                            Text("\(groups.count) 个项目").foregroundStyle(.secondary).font(.caption)
+                        }
+                        .padding(.top, section == .plan ? 8 : 0)
+                        if groups.isEmpty {
+                            Button {
+                                model.target = section
+                                model.picker = true
+                            } label: {
+                                Label("添加项目", systemImage: "plus.circle")
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(
+                                .secondary.opacity(0.25),
+                                style: StrokeStyle(lineWidth: 1, dash: [4])
+                            ))
+                        }
+                        ForEach(groups) { group in
+                            ReportEditorRow(group: group, model: model, focused: $focused, isFocused: focused == group.id)
+                                .equatable()
+                                .id(group.id)
+                        }
+                    }
                 }
+                .padding(Design.padding)
+                .frame(maxWidth: 850)
+                .frame(maxWidth: .infinity)
             }
-        } }.padding(Design.padding).frame(maxWidth:850) .frame(maxWidth:.infinity) }
         .onChange(of:model.focusGeneration){ _,_ in if let id=model.focusID{ if reduceMotion{proxy.scrollTo(id,anchor:.bottom)}else{withAnimation(.easeInOut(duration:0.2)){proxy.scrollTo(id,anchor:.bottom)}}; focused=id } }
         }
     }.sheet(isPresented:$preview){ VStack(alignment:.leading){ HStack{Text("日报预览").font(.title2.bold());Spacer();Button("复制日报"){Task{await model.copy()}};Button("关闭"){preview=false}}; ScrollView{Text(ReportTextFormatter.format(model.report)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)} }.padding(24).frame(minWidth:550,minHeight:500) }
@@ -131,15 +158,28 @@ private struct QuickReportImport: View {
                 Spacer()
                 Button("取消") { dismiss() }.disabled(applying)
                 if let parsed {
-                    Button("确认导入") {
+                    Button {
+                        guard !applying else { return }
                         applying = true
+                        error = nil
+                        focused = false
                         Task {
                             let success = await model.importReport(parsed, for: date)
-                            applying = false
-                            if success { dismiss() }
-                            else { error = "导入未完成，请检查保存状态后重试。" }
+                            if success {
+                                dismiss()
+                            } else {
+                                applying = false
+                                error = "导入未完成，请检查保存状态后重试。"
+                            }
                         }
-                    }.buttonStyle(.borderedProminent).disabled(applying)
+                    } label: {
+                        HStack(spacing: 6) {
+                            if applying { ProgressView().controlSize(.small) }
+                            Text(applying ? "导入中…" : "确认导入")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(applying)
                 } else {
                     Button("识别") {
                         do { parsed = try ReportImporter.parse(text, defaultSection: defaultSection); error = nil }

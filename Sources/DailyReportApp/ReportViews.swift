@@ -324,144 +324,135 @@ struct FrequentProjects: View {
 }
 
 struct ProjectPicker: View {
-    private struct SearchEntry {
-        let project: Project
-        let names: [String]
-        let fields: [String]
-
-        init(_ project: Project) {
-            self.project = project
-            names = [project.name, project.alias].map(ProjectNameNormalizer.key)
-            fields = names + [ProjectNameNormalizer.key(
-                project.directory.map { URL(fileURLWithPath: $0).lastPathComponent } ?? ""
-            )]
-        }
-
-        func matches(_ query: String) -> Bool {
-            fields.contains { field in
-                if field.contains(query) { return true }
-                var iterator = field.makeIterator()
-                return query.allSatisfy { character in
-                    while let next = iterator.next() {
-                        if next == character { return true }
-                    }
-                    return false
-                }
-            }
-        }
+    private enum RowID: Hashable {
+        case project(String)
+        case create
     }
 
     let model: AppModel
     @Environment(\.reportContentWidth) private var width
     @State private var query = ""
-    @State private var index = 0
-    @State private var entries: [SearchEntry] = []
-    @State private var results: [Project] = []
-    @State private var createName: String? = nil
+    @State private var selection: RowID?
+    @State private var searchIndex: ProjectSearchIndex
     @FocusState private var focused: Bool
 
     init(model: AppModel) {
         self.model = model
-        let available = model.available
-        _results = State(initialValue: available)
-        // Normalize the search index only when the project list changes.
-        // Opening an empty search needs no fuzzy matching.
-        _entries = State(initialValue: [])
+        _searchIndex = State(initialValue: ProjectSearchIndex(projects: model.available))
     }
 
-    private var count: Int { results.count + (createName == nil ? 0 : 1) }
-
-    private func rebuildIndex(_ projects: [Project]) {
-        entries = projects.map(SearchEntry.init)
-        updateResults()
+    private func rowIDs(_ result: ProjectSearchIndex.Result) -> [RowID] {
+        result.projects.map { .project($0.id) } + (result.createName == nil ? [] : [.create])
     }
 
-    private func updateResults() {
-        let normalized = ProjectNameNormalizer.clean(query) ?? ""
-        let key = ProjectNameNormalizer.key(normalized)
-        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            results = model.available
-            createName = nil
-        } else {
-            if entries.isEmpty { entries = model.available.map(SearchEntry.init) }
-            results = key.isEmpty ? [] : entries.filter { $0.matches(key) }.map(\.project)
-            createName = !normalized.isEmpty && !entries.contains { $0.names.contains(key) } ? normalized : nil
-        }
-        index = 0
+    private func moveSelection(_ step: Int, in rows: [RowID]) {
+        guard !rows.isEmpty else { selection = nil; return }
+        let current = selection.flatMap { rows.firstIndex(of: $0) } ?? 0
+        selection = rows[min(rows.count - 1, max(0, current + step))]
     }
 
-    private func choose() {
-        if results.indices.contains(index) {
-            model.add(results[index])
-        } else if let name = createName, index == results.count {
+    private func choose(_ id: RowID?, result: ProjectSearchIndex.Result) {
+        guard let id else { return }
+        switch id {
+        case .project(let projectID):
+            // Resolve by stable identity in the latest catalog, never by a row offset.
+            guard result.projects.contains(where: { $0.id == projectID }),
+                  let project = model.available.first(where: { $0.id == projectID }) else {
+                searchIndex = ProjectSearchIndex(projects: model.available)
+                return
+            }
+            model.add(project)
+        case .create:
+            guard let name = result.createName else { return }
             Task { await model.create(name, addToReport: true) }
         }
     }
 
     var body: some View {
+        let result = searchIndex.search(query)
+        let rows = rowIDs(result)
+        let selected = selection.flatMap { rows.contains($0) ? $0 : nil } ?? rows.first
         VStack(alignment: .leading, spacing: 10) {
-            TextField("搜索或输入新项目名称", text: Binding(
-                get: { query },
-                set: { query = $0; updateResults() }
-            ))
-            .textFieldStyle(.roundedBorder)
-            .focused($focused)
-            .onSubmit { choose() }
-            .onKeyPress(.downArrow) {
-                index = min(max(0, count - 1), index + 1)
-                return .handled
-            }
-            .onKeyPress(.upArrow) {
-                index = max(0, index - 1)
-                return .handled
-            }
+            TextField("搜索或输入新项目名称", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .onSubmit { choose(selected, result: result) }
+                .onKeyPress(.downArrow) {
+                    moveSelection(1, in: rows)
+                    return .handled
+                }
+                .onKeyPress(.upArrow) {
+                    moveSelection(-1, in: rows)
+                    return .handled
+                }
 
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 2) {
-                        ForEach(Array(results.enumerated()), id: \.element.id) { i, project in
-                            Button { model.add(project) } label: {
-                                HStack {
+                        ForEach(result.projects) { project in
+                            let id = RowID.project(project.id)
+                            Button { choose(id, result: result) } label: {
+                                HStack(spacing: 8) {
                                     Image(systemName: "folder")
-                                    Text(project.display).lineLimit(1)
-                                    Spacer()
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(project.name).lineLimit(1)
+                                        if !project.alias.isEmpty && project.alias != project.name {
+                                            Text("别名：\(project.alias)")
+                                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 4)
                                     Text("\(project.count) 次").monospacedDigit().foregroundStyle(.secondary).fixedSize()
                                     Image(systemName: "plus").foregroundStyle(Color.accentColor)
                                 }
                                 .padding(8)
                                 .contentShape(Rectangle())
-                                .background(index == i ? Color.accentColor.opacity(0.13) : Color.clear,
+                                .background(selected == id ? Color.accentColor.opacity(0.13) : Color.clear,
                                             in: RoundedRectangle(cornerRadius: 5))
-                            }.buttonStyle(.plain).id(i).modifier(HoverButton())
+                            }
+                            .buttonStyle(.plain)
+                            .id(id)
+                            .modifier(HoverButton())
+                            .help([project.name, project.alias, project.directory ?? ""].filter { !$0.isEmpty }.joined(separator: "\n"))
                         }
-                        if let name = createName {
-                            Button { Task { await model.create(name, addToReport: true) } } label: {
+                        if let name = result.createName {
+                            Button { choose(.create, result: result) } label: {
                                 Label("创建项目「\(name)」", systemImage: "plus.circle")
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                                    .background(index == results.count ? Color.accentColor.opacity(0.13) : Color.clear,
+                                    .background(selected == .create ? Color.accentColor.opacity(0.13) : Color.clear,
                                                 in: RoundedRectangle(cornerRadius: 5))
-                            }.buttonStyle(.plain).id(results.count)
+                            }
+                            .buttonStyle(.plain)
+                            .id(RowID.create)
                         }
-                        if count == 0 {
-                            Text("输入项目名称以创建项目").foregroundStyle(.secondary).padding()
+                        if rows.isEmpty {
+                            Text(query.isEmpty ? "输入项目名称以创建项目" : "没有匹配的项目")
+                                .foregroundStyle(.secondary).padding()
                         }
                     }
                 }
-                .onChange(of: index) { proxy.scrollTo(index) }
-                .onChange(of: query) { proxy.scrollTo(0, anchor: .top) }
+                .onChange(of: selection) { _, id in
+                    if let id { proxy.scrollTo(id) }
+                }
+                .onChange(of: query) {
+                    selection = rows.first
+                    if let first = rows.first { proxy.scrollTo(first, anchor: .top) }
+                }
+                .onChange(of: rows) { _, newRows in
+                    if let selection, newRows.contains(selection) { return }
+                    selection = newRows.first
+                }
             }.frame(height: 310)
         }
         .padding(12)
         .frame(width: min(390, max(280, width - 24)))
-        .onAppear { focused = true }
+        .onAppear {
+            searchIndex = ProjectSearchIndex(projects: model.available)
+            selection = nil
+            focused = true
+        }
         .onChange(of: model.available) { _, projects in
-            if query.isEmpty {
-                entries = []
-                results = projects
-                index = 0
-            } else {
-                rebuildIndex(projects)
-            }
+            searchIndex = ProjectSearchIndex(projects: projects)
         }
         .onExitCommand { model.picker = false }
     }

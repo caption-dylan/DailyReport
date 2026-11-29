@@ -24,8 +24,20 @@ struct ProjectManagement:View {
 struct ProjectEdit:View { @State private var project: Project;var save:(Project)->Void;@Environment(\.dismiss) private var dismiss;init(project: Project, save: @escaping (Project) -> Void) { _project = State(initialValue: project); self.save = save };var body:some View{VStack(alignment:.leading,spacing:14){Text("编辑项目").font(.headline);TextField("名称",text:$project.name);TextField("显示别名",text:$project.alias);HStack{Spacer();Button("取消"){dismiss()};Button("保存"){save(project);dismiss()}.buttonStyle(.borderedProminent).disabled(ProjectNameNormalizer.clean(project.name)==nil)}}.padding(24).frame(width:360)} }
 struct SettingsView:View {
     @Bindable var model:AppModel
-    @State private var chooseRoot = false
-    @State private var chooseBackup = false
+    private enum ImportTarget {
+        case directory
+        case backup
+
+        var contentTypes: [UTType] {
+            switch self {
+            case .directory: [.folder]
+            case .backup: [UTType(filenameExtension: "sqlite") ?? .data]
+            }
+        }
+    }
+
+    @State private var importTarget: ImportTarget = .directory
+    @State private var showImporter = false
     @State private var restoreURL: URL? = nil
 
     init(model: AppModel) {
@@ -33,8 +45,31 @@ struct SettingsView:View {
     }
     var body:some View { VStack(alignment:.leading,spacing:12){Text("设置").font(.largeTitle.bold()).padding(.horizontal,24).padding(.top,24);Form{
         SwiftUI.Section("常规"){Picker("外观",selection:$model.appearance){Text("跟随系统").tag("system");Text("浅白模式").tag("light");Text("黑暗模式").tag("dark")}.onChange(of:model.appearance){model.set("appearance",model.appearance)};Stepper("常用项目数量：\(model.frequent)",value:$model.frequent,in:1...12).onChange(of:model.frequent){model.set("frequent",String(model.frequent))}}
-        SwiftUI.Section("项目目录"){LabeledContent("根目录"){Text(model.root?.path ?? "未设置项目目录，可直接输入项目名称使用。").foregroundStyle(.secondary).textSelection(.enabled)};HStack{Button("选择目录"){chooseRoot=true};Button("清除目录"){Task{await model.setRoot(nil)}}.disabled(model.root==nil);Button("手动刷新"){Task{await model.scan()}}.disabled(model.root==nil)};Toggle("启动时自动扫描",isOn:$model.autoScan).onChange(of:model.autoScan){model.set("autoScan",model.autoScan ? "1":"0")}}
+        SwiftUI.Section("项目目录"){LabeledContent("根目录"){Text(model.root?.path ?? "未设置项目目录，可直接输入项目名称使用。").foregroundStyle(.secondary).textSelection(.enabled)};HStack{Button("选择目录"){presentImporter(.directory)};Button("清除目录"){Task{await model.setRoot(nil)}}.disabled(model.root==nil);Button("手动刷新"){Task{await model.scan()}}.disabled(model.root==nil)}.buttonStyle(.bordered);Toggle("启动时自动扫描",isOn:$model.autoScan).onChange(of:model.autoScan){model.set("autoScan",model.autoScan ? "1":"0")}}
         SwiftUI.Section("日历"){Picker("每周起始日",selection:$model.firstWeekday){ForEach(1...7,id:\.self){i in Text(["星期日","星期一","星期二","星期三","星期四","星期五","星期六"][i-1]).tag(i)}}.onChange(of:model.firstWeekday){model.set("firstWeekday",String(model.firstWeekday))};Toggle("显示项目名称预览",isOn:$model.previewNames).onChange(of:model.previewNames){model.set("previewNames",model.previewNames ? "1":"0")};Toggle("显示工作记录数量",isOn:$model.previewCount).onChange(of:model.previewCount){model.set("previewCount",model.previewCount ? "1":"0")}}
-        SwiftUI.Section("数据管理"){LabeledContent("数据库"){Text(model.db.url.path).font(.caption).textSelection(.enabled)};Button("在 Finder 中打开数据目录"){NSWorkspace.shared.open(model.db.url.deletingLastPathComponent())};Button("导出 SQLite 备份"){Task{await model.backup()}};Button("恢复备份",role:.destructive){chooseBackup=true}}
-    }.formStyle(.grouped)}.fileImporter(isPresented:$chooseRoot,allowedContentTypes:[.folder]){result in switch result{case .success(let url):Task{await model.setRoot(url)};case .failure(let e):model.notify(e.localizedDescription)}}.fileImporter(isPresented:$chooseBackup,allowedContentTypes:[UTType(filenameExtension:"sqlite") ?? .data]){result in if case .success(let url)=result{restoreURL=url}}.alert("恢复备份？",isPresented:Binding(get:{restoreURL != nil},set:{if !$0{restoreURL=nil}})){Button("取消",role:.cancel){restoreURL=nil};Button("恢复",role:.destructive){if let url=restoreURL{Task{await model.restore(url)}};restoreURL=nil}}message:{Text("将校验备份并替换当前数据。建议先导出当前数据库。")}}
+        SwiftUI.Section("数据管理"){LabeledContent("数据库"){Text(model.db.url.path).font(.caption).textSelection(.enabled)};Button("在 Finder 中打开数据目录"){NSWorkspace.shared.open(model.db.url.deletingLastPathComponent())};Button("导出 SQLite 备份"){Task{await model.backup()}};Button("恢复备份",role:.destructive){presentImporter(.backup)}}
+    }.formStyle(.grouped)}.fileImporter(isPresented: $showImporter, allowedContentTypes: importTarget.contentTypes) { result in
+        handleImport(result)
+    }.alert("恢复备份？",isPresented:Binding(get:{restoreURL != nil},set:{if !$0{restoreURL=nil}})){Button("取消",role:.cancel){restoreURL=nil};Button("恢复",role:.destructive){if let url=restoreURL{Task{await model.restore(url)}};restoreURL=nil}}message:{Text("将校验备份并替换当前数据。建议先导出当前数据库。")}}
+
+    private func presentImporter(_ target: ImportTarget) {
+        guard !showImporter else { return }
+        importTarget = target
+        showImporter = true
+    }
+
+    private func handleImport(_ result: Result<URL, Error>) {
+        switch result {
+        case .success(let url):
+            switch importTarget {
+            case .directory:
+                Task { await model.setRoot(url) }
+            case .backup:
+                restoreURL = url
+            }
+        case .failure(let error):
+            model.notify("选择失败：\(error.localizedDescription)")
+        }
+    }
+
 }

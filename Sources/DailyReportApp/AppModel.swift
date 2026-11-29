@@ -32,7 +32,10 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var activeSave: Task<Bool, Never>?
     init(db: DatabaseManager) { self.db=db }
-    var editing: Bool { selected == today }
+    var editing: Bool {
+        guard let selected else { return false }
+        return LocalDay.editable(selected, today: today)
+    }
     var available: [Project] { projects.filter(\.active) }
     var colorScheme: ColorScheme? { appearance == "light" ? .light : appearance == "dark" ? .dark : nil }
     func notify(_ value: String) { toast=value; toastTask?.cancel(); toastTask=Task { try? await Task.sleep(for:.seconds(3)); if !Task.isCancelled { toast=nil } } }
@@ -123,6 +126,49 @@ import UniformTypeIdentifiers
         }
         return true
     }
+    func importReport(_ imported: ImportedReport, for date: String) async -> Bool {
+        guard editing, selected == date, report.date == date, !busy else {
+            notify("当前日期不可编辑")
+            return false
+        }
+        busy = true
+        defer { busy = false }
+        guard await flush() else { return false }
+        do {
+            var resolved: [String: Project] = [:]
+            for group in imported.groups {
+                let key = ProjectNameNormalizer.key(group.name)
+                if resolved[key] == nil {
+                    resolved[key] = try await db.createProject(group.name)
+                }
+            }
+            let refreshed = try await db.projects()
+            if projects != refreshed { projects = refreshed }
+            let merged = ReportImporter.merge(imported.groups, into: report, resolvedProjects: resolved)
+            if merged != report {
+                report = merged
+                changed()
+                guard await flush() else { return false }
+            }
+            notify("日报已识别并保存")
+            return true
+        } catch {
+            notify("识别失败：\(error.localizedDescription)")
+            return false
+        }
+    }
+
+    func clearReport(for date: String) async {
+        guard editing, selected == date, report.date == date, !busy else { return }
+        busy = true
+        defer { busy = false }
+        report.groups.removeAll()
+        focusID = nil
+        picker = false
+        changed()
+        if await flush() { notify("当前日期的日报已清空") }
+    }
+
     func copy() async { guard selected != nil, await flush() else { return }; NSPasteboard.general.clearContents(); if NSPasteboard.general.setString(ReportTextFormatter.format(report),forType:.string) { notify("日报已复制") } else { notify("复制失败") } }
     func add(_ project: Project) { guard editing,!busy else { return }; let id:String; if let old=report.groups.first(where:{$0.projectID==project.id && $0.section==target}) { id=old.id } else { let g=ReportGroup(projectID:project.id,name:project.display,section:target); report.groups.append(g); id=g.id; changed() }; picker=false; focusID=id; focusGeneration += 1 }
     func create(_ raw:String, addToReport:Bool) async { do { let p=try await db.createProject(raw); try await refresh(); if addToReport { add(p) } } catch { notify(error.localizedDescription) } }

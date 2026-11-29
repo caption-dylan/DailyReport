@@ -55,6 +55,6 @@ struct WindowZoomSpacer: View {
             .frame(minHeight: 24)
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { NSApp.keyWindow?.zoom(nil) }
-            .gesture(WindowDragGesture())
+            .simultaneousGesture(WindowDragGesture())
     }
 }

@@ -30,8 +30,12 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var revision = 0
+    @ObservationIgnored private var activeSave: Task<Bool, Never>?
     init(db: DatabaseManager) { self.db=db }
-    var editing: Bool { selected != nil && selected == today && report.date == selected }
+    var editing: Bool {
+        guard let selected else { return false }
+        return LocalDay.editable(selected, today: today)
+    }
     var available: [Project] { projects.filter(\.active) }
     var colorScheme: ColorScheme? { appearance == "light" ? .light : appearance == "dark" ? .dark : nil }
     func notify(_ value: String) { toast=value; toastTask?.cancel(); toastTask=Task { try? await Task.sleep(for:.seconds(3)); if !Task.isCancelled { toast=nil } } }
@@ -49,9 +53,133 @@ import UniformTypeIdentifiers
     func navigate(_ value: Page) async { guard !busy else { return }; busy=true; defer{busy=false}; guard await flush() else{return}; page=value; selected=nil }
     func open(_ date:String) async { guard !busy else{return}; if date > today { notify("未到填写时间"); return }; busy=true; defer{busy=false}; guard await flush() else {return}; do { let loaded=try await db.report(date); report=loaded; selected=date; page = .calendar; target = .work; saving="已自动保存" } catch { notify(error.localizedDescription) } }
     func back() async { await navigate(.calendar) }
-    func changed() { revision += 1; dirty=true; saving="保存中…"; pending?.cancel(); pending=Task { do { try await Task.sleep(for:.milliseconds(400)); _=await persist() } catch {} } }
-    private func persist() async -> Bool { guard dirty else { return true }; let snapshot=report, version=revision; do { try await db.save(snapshot); if version == revision { dirty=false; saving="已自动保存" }; try await refresh(); return true } catch { saving="保存失败 · 点击重试"; notify(error.localizedDescription); return false } }
-    func flush() async -> Bool { pending?.cancel(); pending=nil; while dirty { if !(await persist()) { return false } }; return true }
+    func updateText(_ value: String, groupID: String) {
+        guard let index = report.groups.firstIndex(where: { $0.id == groupID }),
+              report.groups[index].text != value else { return }
+        report.groups[index].text = value
+        changed()
+    }
+
+    func changed() {
+        revision += 1
+        if !dirty { dirty = true }
+        if saving != "保存中…" { saving = "保存中…" }
+        pending?.cancel()
+        pending = Task {
+            do {
+                try await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled else { return }
+                _ = await persist()
+            } catch {}
+        }
+    }
+
+    // Only one database save can be in flight. A debounce cancellation must
+    // never cancel a transaction or allow an older snapshot to overwrite a newer one.
+    private func persist() async -> Bool {
+        if let activeSave { return await activeSave.value }
+        guard dirty else { return true }
+        let task = Task { @MainActor [self] in
+            defer { activeSave = nil }
+            while dirty {
+                let snapshot = report
+                let version = revision
+                do {
+                    try await db.save(snapshot)
+                    let saved = try await db.report(snapshot.date)
+                    let previous = reports[snapshot.date]
+                    let oldIDs = Set(previous?.groups.map(\.id) ?? [])
+                    let newIDs = Set(saved.groups.map(\.id))
+                    // Usage depends on non-empty report groups, not record count.
+                    // Do not re-run the aggregate for ordinary text edits.
+                    if oldIDs != newIDs {
+                        let updatedProjects = try await db.projects()
+                        if projects != updatedProjects { projects = updatedProjects }
+                    }
+                    // Keep the calendar cache consistent without loading all history.
+                    if saved.groups.isEmpty {
+                        if previous != nil { reports.removeValue(forKey: snapshot.date) }
+                    } else if previous != saved {
+                        reports[snapshot.date] = saved
+                    }
+                    if revision == version {
+                        dirty = false
+                        saving = "已自动保存"
+                    }
+                } catch {
+                    saving = "保存失败 · 点击重试"
+                    notify(error.localizedDescription)
+                    return false
+                }
+            }
+            return true
+        }
+        activeSave = task
+        return await task.value
+    }
+
+    func flush() async -> Bool {
+        pending?.cancel()
+        pending = nil
+        while dirty {
+            if !(await persist()) { return false }
+        }
+        return true
+    }
+    func importReport(_ imported: ImportedReport, for date: String) async -> Bool {
+        guard editing, selected == date, report.date == date, !busy else {
+            notify("当前日期不可编辑")
+            return false
+        }
+        busy = true
+        defer { busy = false }
+        guard await flush() else { return false }
+        do {
+            var resolved: [String: Project] = [:]
+            for group in imported.groups {
+                let key = ProjectNameNormalizer.key(group.name)
+                if resolved[key] == nil {
+                    resolved[key] = try await db.createProject(group.name)
+                }
+            }
+            let refreshed = try await db.projects()
+            if projects != refreshed { projects = refreshed }
+            let merged = ReportImporter.merge(imported.groups, into: report, resolvedProjects: resolved)
+            if merged != report {
+                report = merged
+                changed()
+                guard await flush() else { return false }
+            }
+            notify("日报已识别并保存")
+            return true
+        } catch {
+            notify("识别失败：\(error.localizedDescription)")
+            return false
+        }
+    }
+
+    var canClearReport: Bool {
+        guard page == .calendar, let selected, selected == report.date else { return false }
+        return LocalDay.editable(selected, today: today)
+    }
+
+    func clearReport(for date: String) async {
+        // Revalidate against the actual local date, not just the periodic UI clock.
+        // A confirmation left open across midnight must not clear a read-only report.
+        guard canClearReport, selected == date, report.date == date,
+              LocalDay.editable(date, today: LocalDay.key()), !busy else {
+            notify("当前日报不可清空")
+            return
+        }
+        busy = true
+        defer { busy = false }
+        report.groups.removeAll()
+        focusID = nil
+        picker = false
+        changed()
+        if await flush() { notify("当前日期的日报已清空") }
+    }
+
     func copy() async { guard selected != nil, await flush() else { return }; NSPasteboard.general.clearContents(); if NSPasteboard.general.setString(ReportTextFormatter.format(report),forType:.string) { notify("日报已复制") } else { notify("复制失败") } }
     func add(_ project: Project) { guard editing,!busy else { return }; let id:String; if let old=report.groups.first(where:{$0.projectID==project.id && $0.section==target}) { id=old.id } else { let g=ReportGroup(projectID:project.id,name:project.display,section:target); report.groups.append(g); id=g.id; changed() }; picker=false; focusID=id; focusGeneration += 1 }
     func create(_ raw:String, addToReport:Bool) async { do { let p=try await db.createProject(raw); try await refresh(); if addToReport { add(p) } } catch { notify(error.localizedDescription) } }

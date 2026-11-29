@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import DailyReportCore
 
 struct ReportEditor: View {
@@ -6,54 +7,386 @@ struct ReportEditor: View {
     @FocusState private var focused:String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var preview = false
+    @State private var showImport = false
+    @State private var clearDate: String?
 
     init(model: AppModel) {
         self.model = model
     }
     var body: some View { VStack(spacing:0) {
         VStack(alignment:.leading,spacing:12) {
-            HStack { Button("日历",systemImage:"chevron.left"){Task{await model.back()}}; Text(model.report.date).font(.title2.bold()); Text(weekday(model.report.date)).foregroundStyle(.secondary); Spacer(); Button(model.saving){Task{_=await model.flush()}}.buttonStyle(.plain).foregroundStyle(.secondary); Button("预览",systemImage:"eye"){preview=true}; Button("复制日报",systemImage:"document.on.document"){Task{await model.copy()}}.buttonStyle(.borderedProminent) }
-            HStack { Text("添加到").foregroundStyle(.secondary); Picker("添加目标",selection:$model.target){ForEach(DailyReportCore.Section.allCases,id:\.self){Text($0.title).tag($0)}}.pickerStyle(.segmented).labelsHidden().frame(width:220); Spacer() }
+            HStack { Button("日历",systemImage:"chevron.left"){Task{await model.back()}}; Text(model.report.date).font(.title2.bold()); Text(weekday(model.report.date)).foregroundStyle(.secondary); WindowZoomSpacer(); Button(model.saving){Task{_=await model.flush()}}.buttonStyle(.plain).foregroundStyle(.secondary); Button("预览",systemImage:"eye"){preview=true}; Button("复制日报",systemImage:"document.on.document"){Task{await model.copy()}}.buttonStyle(.borderedProminent) }
+            HStack { Text("添加到").foregroundStyle(.secondary); Picker("添加目标",selection:$model.target){ForEach(DailyReportCore.Section.allCases,id:\.self){Text($0.title).tag($0)}}.pickerStyle(.segmented).labelsHidden().frame(width:220); Spacer(); Button("快速识别", systemImage: "text.viewfinder") { showImport = true }.help("粘贴日报文本，自动识别项目和工作记录").disabled(model.busy); if model.canClearReport { Button(role: .destructive) { clearDate = model.report.date } label: { Label("清空日报", systemImage: "trash") }.disabled(model.busy || model.report.groups.isEmpty) } }
             FrequentProjects(model:model)
         }.padding(Design.padding).background(Color(nsColor:.windowBackgroundColor))
         Divider()
         ScrollViewReader { proxy in ScrollView { VStack(alignment:.leading,spacing:20) { ForEach(DailyReportCore.Section.allCases,id:\.self){section in
             VStack(alignment:.leading,spacing:12){ HStack{Text(section.title).font(.title3.bold()); Spacer(); Text("\(model.report.groups.filter{$0.section==section}.count) 个项目").foregroundStyle(.secondary).font(.caption)}
                 if !model.report.groups.contains(where:{$0.section==section}) { Button {model.target=section;model.picker=true} label:{Label("添加项目",systemImage:"plus.circle").frame(maxWidth:.infinity,alignment:.leading).padding(16)}.buttonStyle(.plain).foregroundStyle(.secondary).overlay(RoundedRectangle(cornerRadius:8).strokeBorder(.secondary.opacity(0.25),style:StrokeStyle(lineWidth:1,dash:[4]))) }
-                ForEach(model.report.groups.filter{$0.section==section}) { group in VStack(alignment:.leading,spacing:8){ HStack { Text(group.name).font(.headline); Spacer(); Button{model.move(group.id,-1)}label:{Image(systemName:"chevron.up")}.help("上移项目").accessibilityLabel("上移项目"); Button{model.move(group.id,1)}label:{Image(systemName:"chevron.down")}.help("下移项目").accessibilityLabel("下移项目"); Button{model.report.groups.removeAll{$0.id==group.id};model.changed()}label:{Image(systemName:"trash")}.help("删除项目").accessibilityLabel("删除项目") }.buttonStyle(.borderless)
-                    TextEditor(text:Binding(get:{model.report.groups.first{$0.id==group.id}?.text ?? ""},set:{value in if let i=model.report.groups.firstIndex(where:{$0.id==group.id}){model.report.groups[i].text=value;model.changed()}})).font(.body).focused($focused,equals:group.id).scrollContentBackground(.hidden).frame(minHeight:100,idealHeight:CGFloat(max(4,group.text.components(separatedBy:"\n").count+1))*22).padding(5).background(Color(nsColor:.textBackgroundColor),in:RoundedRectangle(cornerRadius:6)).overlay(RoundedRectangle(cornerRadius:6).strokeBorder(focused==group.id ? Color.accentColor:Color.secondary.opacity(0.25),lineWidth:1)).accessibilityLabel("\(group.name)工作内容，每行一条")
-                }.padding(14).background(Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:Design.radius)).id(group.id) }
+                ForEach(model.report.groups.filter { $0.section == section }) { group in
+                    ReportEditorRow(group: group, model: model, focused: $focused, isFocused: focused == group.id)
+                        .equatable()
+                        .id(group.id)
+                }
             }
         } }.padding(Design.padding).frame(maxWidth:850) .frame(maxWidth:.infinity) }
         .onChange(of:model.focusGeneration){ _,_ in if let id=model.focusID{ if reduceMotion{proxy.scrollTo(id,anchor:.bottom)}else{withAnimation(.easeInOut(duration:0.2)){proxy.scrollTo(id,anchor:.bottom)}}; focused=id } }
         }
     }.sheet(isPresented:$preview){ VStack(alignment:.leading){ HStack{Text("日报预览").font(.title2.bold());Spacer();Button("复制日报"){Task{await model.copy()}};Button("关闭"){preview=false}}; ScrollView{Text(ReportTextFormatter.format(model.report)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)} }.padding(24).frame(minWidth:550,minHeight:500) }
+        .sheet(isPresented: $showImport) {
+            QuickReportImport(model: model, date: model.report.date, defaultSection: model.target)
+        }
+        .alert("清空日报？", isPresented: Binding(
+            get: { clearDate != nil && model.canClearReport && clearDate == model.selected },
+            set: { if !$0 { clearDate = nil } }
+        ), presenting: clearDate) { date in
+            Button("取消", role: .cancel) {}
+            Button("清空", role: .destructive) {
+                focused = nil
+                Task { await model.clearReport(for: date) }
+            }
+        } message: { date in
+            Text("将清空 \(date) 的今日工作和明日计划。其他日期与项目库不会受影响。")
+        }
+        .onChange(of: model.canClearReport) { _, allowed in
+            if !allowed { clearDate = nil }
+        }
+        .onChange(of: model.selected) { _, _ in clearDate = nil }
     }
 }
-struct FrequentProjects: View {
-    @Bindable var model:AppModel
-    var body:some View { HStack(spacing:8){ Text("常用项目").font(.subheadline.weight(.medium)).fixedSize(); ViewThatFits(in:.horizontal){ ForEach(Array((0...min(model.frequent,model.available.count)).reversed()),id:\.self){ count in HStack(spacing:6){ ForEach(model.available.prefix(count)){p in Button{model.add(p)}label:{HStack(spacing:5){Image(systemName:"plus").font(.caption);Text(p.display).lineLimit(1).truncationMode(.tail);Text("\(p.count)").font(.caption).foregroundStyle(.secondary).fixedSize().monospacedDigit()}.padding(.horizontal,4).frame(maxWidth:155)}.help("\(p.display) · \(p.count) 次 · \(p.last ?? "未使用")").modifier(HoverButton())} }.fixedSize(horizontal:true,vertical:false) } }; Spacer(minLength:4); Button("搜索项目",systemImage:"magnifyingglass"){model.picker.toggle()}.fixedSize().popover(isPresented:$model.picker,arrowEdge:.bottom){ProjectPicker(model:model)}.help("搜索或创建项目 ⌘⇧A") } }
+
+private struct QuickReportImport: View {
+    let model: AppModel
+    let date: String
+    let defaultSection: DailyReportCore.Section
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var parsed: ImportedReport?
+    @State private var error: String?
+    @State private var applying = false
+    @FocusState private var focused: Bool
+
+    init(model: AppModel, date: String, defaultSection: DailyReportCore.Section) {
+        self.model = model
+        self.date = date
+        self.defaultSection = defaultSection
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("快速识别日报").font(.title2.bold())
+            Text("目标日期：\(date) · 识别后追加至日报，不覆盖已有内容。")
+                .foregroundStyle(.secondary)
+            HStack {
+                Text("粘贴日报原文").font(.headline)
+                Spacer()
+                Button("从剪贴板粘贴", systemImage: "clipboard") {
+                    if let value = NSPasteboard.general.string(forType: .string) { text = value }
+                }.disabled(applying)
+            }
+            TextEditor(text: $text)
+                .font(.body)
+                .focused($focused)
+                .frame(minHeight: 220)
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text("[Baf2]\n1、处理线上问题\n2、测试接口\n\n明日计划：\n[其它]\n1、跟进问题")
+                            .foregroundStyle(.tertiary).padding(12).allowsHitTesting(false)
+                    }
+                }
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.secondary.opacity(0.25)))
+                .disabled(applying)
+                .onChange(of: text) { parsed = nil; error = nil }
+            if let parsed {
+                if let source = parsed.sourceDate, source != date {
+                    Label("原文日期 \(source)，将导入当前日期 \(date)。", systemImage: "calendar")
+                        .foregroundStyle(.secondary)
+                }
+                Text("已识别 \(parsed.groups.count) 个项目分组 · \(parsed.groups.reduce(0) { $0 + $1.lines.count }) 条记录")
+                    .font(.subheadline.weight(.medium))
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(parsed.groups.enumerated()), id: \.offset) { _, group in
+                            HStack {
+                                Text(group.name).lineLimit(1)
+                                Spacer()
+                                Text(group.section.title).foregroundStyle(.secondary)
+                                Text("\(group.lines.count) 条").monospacedDigit().foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }.frame(maxHeight: 110)
+            }
+            if let error {
+                Label(error, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.red)
+                    .font(.callout)
+            }
+            HStack {
+                Text("未指定区域时，默认添加到\(defaultSection.title)。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("取消") { dismiss() }.disabled(applying)
+                if let parsed {
+                    Button("确认导入") {
+                        applying = true
+                        Task {
+                            let success = await model.importReport(parsed, for: date)
+                            applying = false
+                            if success { dismiss() }
+                            else { error = "导入未完成，请检查保存状态后重试。" }
+                        }
+                    }.buttonStyle(.borderedProminent).disabled(applying)
+                } else {
+                    Button("识别") {
+                        do { parsed = try ReportImporter.parse(text, defaultSection: defaultSection); error = nil }
+                        catch let failure { error = failure.localizedDescription }
+                    }.buttonStyle(.borderedProminent)
+                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || applying)
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 580)
+        .interactiveDismissDisabled(applying)
+        .onAppear { focused = true }
+    }
 }
-struct ProjectPicker:View {
-    var model:AppModel
-    @State private var query=""
-    @State private var index=0
+// Isolate each editor so typing in one project does not rebuild other text editors.
+private struct ReportEditorRow: View, Equatable {
+    let group: ReportGroup
+    let model: AppModel
+    let focused: FocusState<String?>.Binding
+    let isFocused: Bool
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.group == rhs.group && lhs.model === rhs.model && lhs.isFocused == rhs.isFocused
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(group.name).font(.headline)
+                Spacer()
+                Button { model.move(group.id, -1) } label: { Image(systemName: "chevron.up") }
+                    .help("上移项目").accessibilityLabel("上移项目")
+                Button { model.move(group.id, 1) } label: { Image(systemName: "chevron.down") }
+                    .help("下移项目").accessibilityLabel("下移项目")
+                Button {
+                    model.report.groups.removeAll { $0.id == group.id }
+                    model.changed()
+                } label: { Image(systemName: "trash") }
+                    .help("删除项目").accessibilityLabel("删除项目")
+            }.buttonStyle(.borderless)
+
+            TextEditor(text: Binding(
+                get: { group.text },
+                set: { model.updateText($0, groupID: group.id) }
+            ))
+            .font(.body)
+            .focused(focused, equals: group.id)
+            .scrollContentBackground(.hidden)
+            // A stable viewport prevents the enclosing ScrollView from relaying
+            // out every project on each inserted newline; long text scrolls locally.
+            .frame(height: 128)
+            .padding(5)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(
+                isFocused ? Color.accentColor : Color.secondary.opacity(0.25),
+                lineWidth: 1
+            ))
+            .accessibilityLabel("\(group.name)工作内容，每行一条")
+        }
+        .padding(14)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: Design.radius))
+    }
+}
+
+struct FrequentProjects: View {
+    @Bindable var model: AppModel
+
+    private let chipWidth: CGFloat = 136
+    private let chipSpacing: CGFloat = 6
+
+    var body: some View {
+        let candidates = Array(model.available.prefix(model.frequent))
+        HStack(spacing: 8) {
+            Text("常用项目").font(.subheadline.weight(.medium)).fixedSize()
+            GeometryReader { geometry in
+                let capacity = max(0, Int((geometry.size.width + chipSpacing) / (chipWidth + chipSpacing)))
+                HStack(spacing: chipSpacing) {
+                    ForEach(candidates.prefix(capacity)) { project in
+                        Button { model.add(project) } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "plus").font(.caption)
+                                Text(project.display).lineLimit(1).truncationMode(.tail)
+                                Spacer(minLength: 2)
+                                Text("\(project.count)").font(.caption)
+                                    .foregroundStyle(.secondary).fixedSize().monospacedDigit()
+                            }.padding(.horizontal, 4)
+                        }
+                        .frame(width: chipWidth)
+                        .help("\(project.display) · \(project.count) 次 · \(project.last ?? "未使用")")
+                        .modifier(HoverButton())
+                    }
+                }
+                .frame(maxHeight: .infinity, alignment: .center)
+            }.frame(height: 28)
+            Button("搜索项目", systemImage: "magnifyingglass") { model.picker.toggle() }
+                .fixedSize()
+                .popover(isPresented: $model.picker, arrowEdge: .bottom) { ProjectPicker(model: model) }
+                .help("搜索或创建项目 ⌘⇧A")
+        }
+    }
+}
+
+struct ProjectPicker: View {
+    private struct SearchEntry {
+        let project: Project
+        let names: [String]
+        let fields: [String]
+
+        init(_ project: Project) {
+            self.project = project
+            names = [project.name, project.alias].map(ProjectNameNormalizer.key)
+            fields = names + [ProjectNameNormalizer.key(
+                project.directory.map { URL(fileURLWithPath: $0).lastPathComponent } ?? ""
+            )]
+        }
+
+        func matches(_ query: String) -> Bool {
+            fields.contains { field in
+                if field.contains(query) { return true }
+                var iterator = field.makeIterator()
+                return query.allSatisfy { character in
+                    while let next = iterator.next() {
+                        if next == character { return true }
+                    }
+                    return false
+                }
+            }
+        }
+    }
+
+    let model: AppModel
+    @State private var query = ""
+    @State private var index = 0
+    @State private var entries: [SearchEntry] = []
+    @State private var results: [Project] = []
+    @State private var createName: String? = nil
     @FocusState private var focused: Bool
 
     init(model: AppModel) {
         self.model = model
+        let available = model.available
+        _results = State(initialValue: available)
+        // Normalize the search index only when the project list changes.
+        // Opening an empty search needs no fuzzy matching.
+        _entries = State(initialValue: [])
     }
-    var normalized:String { ProjectNameNormalizer.clean(query) ?? "" }
-    var results:[Project] { let q=ProjectNameNormalizer.key(normalized); return model.available.filter{ p in q.isEmpty || [p.name,p.alias,p.directory.map{URL(fileURLWithPath:$0).lastPathComponent} ?? ""].contains { raw in let s=ProjectNameNormalizer.key(raw); if s.contains(q){return true}; var it=s.makeIterator();return q.allSatisfy{ c in while let x=it.next(){if c==x{return true}};return false} } } }
-    var canCreate:Bool { !normalized.isEmpty && !model.available.contains{[ $0.name,$0.alias ].map(ProjectNameNormalizer.key).contains(ProjectNameNormalizer.key(normalized))} }
-    var count:Int { results.count+(canCreate ? 1:0) }
-    func choose(){if results.indices.contains(index){model.add(results[index])}else if canCreate,index==results.count{Task{await model.create(normalized,addToReport:true)}}}
-    var body:some View { VStack(alignment:.leading,spacing:10){ TextField("搜索或输入新项目名称",text:$query).textFieldStyle(.roundedBorder).focused($focused).onSubmit{choose()}.onKeyPress(.downArrow){index=min(max(0,count-1),index+1);return .handled}.onKeyPress(.upArrow){index=max(0,index-1);return .handled}.onChange(of:query){index=0}
-        ScrollViewReader{proxy in ScrollView{VStack(spacing:2){ ForEach(Array(results.enumerated()),id:\.element.id){ i,p in Button{model.add(p)}label:{HStack{Image(systemName:"folder");Text(p.display).lineLimit(1);Spacer();Text("\(p.count) 次").monospacedDigit().foregroundStyle(.secondary).fixedSize();Image(systemName:"plus").foregroundStyle(Color.accentColor)}.padding(8).contentShape(Rectangle()).background(index==i ? Color.accentColor.opacity(0.13):Color.clear,in:RoundedRectangle(cornerRadius:5))}.buttonStyle(.plain).id(i).modifier(HoverButton()) }; if canCreate{Button{Task{await model.create(normalized,addToReport:true)}}label:{Label("创建项目「\(normalized)」",systemImage:"plus.circle").frame(maxWidth:.infinity,alignment:.leading).padding(8).background(index==results.count ? Color.accentColor.opacity(0.13):Color.clear,in:RoundedRectangle(cornerRadius:5))}.buttonStyle(.plain).id(results.count)}; if count==0{Text("输入项目名称以创建项目").foregroundStyle(.secondary).padding()} }}.onChange(of:index){proxy.scrollTo(index)} }.frame(maxHeight:310)
-    }.padding(12).frame(width:390).onAppear{focused=true}.onExitCommand{model.picker=false} }
+
+    private var count: Int { results.count + (createName == nil ? 0 : 1) }
+
+    private func rebuildIndex(_ projects: [Project]) {
+        entries = projects.map(SearchEntry.init)
+        updateResults()
+    }
+
+    private func updateResults() {
+        let normalized = ProjectNameNormalizer.clean(query) ?? ""
+        let key = ProjectNameNormalizer.key(normalized)
+        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            results = model.available
+            createName = nil
+        } else {
+            if entries.isEmpty { entries = model.available.map(SearchEntry.init) }
+            results = key.isEmpty ? [] : entries.filter { $0.matches(key) }.map(\.project)
+            createName = !normalized.isEmpty && !entries.contains { $0.names.contains(key) } ? normalized : nil
+        }
+        index = 0
+    }
+
+    private func choose() {
+        if results.indices.contains(index) {
+            model.add(results[index])
+        } else if let name = createName, index == results.count {
+            Task { await model.create(name, addToReport: true) }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("搜索或输入新项目名称", text: Binding(
+                get: { query },
+                set: { query = $0; updateResults() }
+            ))
+            .textFieldStyle(.roundedBorder)
+            .focused($focused)
+            .onSubmit { choose() }
+            .onKeyPress(.downArrow) {
+                index = min(max(0, count - 1), index + 1)
+                return .handled
+            }
+            .onKeyPress(.upArrow) {
+                index = max(0, index - 1)
+                return .handled
+            }
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(Array(results.enumerated()), id: \.element.id) { i, project in
+                            Button { model.add(project) } label: {
+                                HStack {
+                                    Image(systemName: "folder")
+                                    Text(project.display).lineLimit(1)
+                                    Spacer()
+                                    Text("\(project.count) 次").monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                                    Image(systemName: "plus").foregroundStyle(Color.accentColor)
+                                }
+                                .padding(8)
+                                .contentShape(Rectangle())
+                                .background(index == i ? Color.accentColor.opacity(0.13) : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: 5))
+                            }.buttonStyle(.plain).id(i).modifier(HoverButton())
+                        }
+                        if let name = createName {
+                            Button { Task { await model.create(name, addToReport: true) } } label: {
+                                Label("创建项目「\(name)」", systemImage: "plus.circle")
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                                    .background(index == results.count ? Color.accentColor.opacity(0.13) : Color.clear,
+                                                in: RoundedRectangle(cornerRadius: 5))
+                            }.buttonStyle(.plain).id(results.count)
+                        }
+                        if count == 0 {
+                            Text("输入项目名称以创建项目").foregroundStyle(.secondary).padding()
+                        }
+                    }
+                }
+                .onChange(of: index) { proxy.scrollTo(index) }
+                .onChange(of: query) { proxy.scrollTo(0, anchor: .top) }
+            }.frame(height: 310)
+        }
+        .padding(12)
+        .frame(width: 390)
+        .onAppear { focused = true }
+        .onChange(of: model.available) { _, projects in
+            if query.isEmpty {
+                entries = []
+                results = projects
+                index = 0
+            } else {
+                rebuildIndex(projects)
+            }
+        }
+        .onExitCommand { model.picker = false }
+    }
 }
 struct ReportDetail:View {
     var model:AppModel
-    var body:some View { VStack(alignment:.leading,spacing:0){HStack{Button("日历",systemImage:"chevron.left"){Task{await model.back()}};Text(model.report.date).font(.title2.bold());Text(weekday(model.report.date)).foregroundStyle(.secondary);Spacer();Text("\(model.report.projectCount) 个项目 · \(model.report.itemCount) 条记录").foregroundStyle(.secondary);Button("复制日报",systemImage:"document.on.document"){Task{await model.copy()}}.buttonStyle(.borderedProminent).disabled(model.report.valid.isEmpty)}.padding(24);Divider();if model.report.valid.isEmpty{ContentUnavailableView("当天暂无日报记录",systemImage:"doc.text").frame(maxWidth:.infinity,maxHeight:.infinity)}else{ScrollView{Text(ReportTextFormatter.format(model.report)).font(.body).lineSpacing(6).textSelection(.enabled).frame(maxWidth:720,alignment:.leading).padding(30).frame(maxWidth:.infinity)}}} }
+    var body:some View { VStack(alignment:.leading,spacing:0){HStack{Button("日历",systemImage:"chevron.left"){Task{await model.back()}};Text(model.report.date).font(.title2.bold());Text(weekday(model.report.date)).foregroundStyle(.secondary);WindowZoomSpacer();Text("\(model.report.projectCount) 个项目 · \(model.report.itemCount) 条记录").foregroundStyle(.secondary);Button("复制日报",systemImage:"document.on.document"){Task{await model.copy()}}.buttonStyle(.borderedProminent).disabled(model.report.valid.isEmpty)}.padding(24);Divider();if model.report.valid.isEmpty{ContentUnavailableView("当天暂无日报记录",systemImage:"doc.text").frame(maxWidth:.infinity,maxHeight:.infinity)}else{ScrollView{Text(ReportTextFormatter.format(model.report)).font(.body).lineSpacing(6).textSelection(.enabled).frame(maxWidth:720,alignment:.leading).padding(30).frame(maxWidth:.infinity)}}} }
 }
 private func weekday(_ key:String)->String{let f=DateFormatter();f.locale=Locale(identifier:"en_US_POSIX");f.dateFormat="yyyy-MM-dd";guard let d=f.date(from:key)else{return ""};f.locale=Locale(identifier:"zh_CN");f.dateFormat="EEEE";return f.string(from:d)}

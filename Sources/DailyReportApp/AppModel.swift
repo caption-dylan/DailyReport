@@ -6,11 +6,30 @@ import UniformTypeIdentifiers
 @MainActor @Observable final class AppModel {
     enum Page: String, CaseIterable { case calendar = "日报日历", projects = "项目管理", settings = "设置"; var icon: String { switch self { case .calendar: "calendar"; case .projects: "folder"; case .settings: "gearshape" } } }
     let db: DatabaseManager
-    var page: Page = .calendar, selected: String?, today = LocalDay.key(), report = Report(date: LocalDay.key())
-    var projects: [Project] = [], reports: [String:Report] = [:], saving = "已自动保存", toast: String?, picker = false, target: DailyReportCore.Section = .work, focusID: String?, focusGeneration = 0
-    var appearance = "system", frequent = 6, firstWeekday = 2, previewNames = true, previewCount = true, root: URL?, autoScan = true
-    var dirty = false, busy = false
-    private var pending: Task<Void,Never>?, toastTask: Task<Void,Never>?, revision = 0
+    var page: Page = .calendar
+    var selected: String?
+    var today = LocalDay.key()
+    var report = Report(date: LocalDay.key())
+    var projects: [Project] = []
+    var reports: [String: Report] = [:]
+    var saving = "已自动保存"
+    var toast: String?
+    var picker = false
+    var target: DailyReportCore.Section = .work
+    var focusID: String?
+    var focusGeneration = 0
+    var appearance = "system"
+    var frequent = 6
+    var firstWeekday = 2
+    var previewNames = true
+    var previewCount = true
+    var root: URL?
+    var autoScan = true
+    var dirty = false
+    var busy = false
+    @ObservationIgnored private var pending: Task<Void, Never>?
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var revision = 0
     init(db: DatabaseManager) { self.db=db }
     var editing: Bool { selected != nil && selected == today && report.date == selected }
     var available: [Project] { projects.filter(\.active) }

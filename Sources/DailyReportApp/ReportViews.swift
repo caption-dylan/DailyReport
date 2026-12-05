@@ -270,9 +270,11 @@ private struct ReportEditorRow: View, Equatable {
             .font(.body)
             .focused(focused, equals: group.id)
             .scrollContentBackground(.hidden)
-            // A stable viewport prevents the enclosing ScrollView from relaying
-            // out every project on each inserted newline; long text scrolls locally.
-            .frame(height: 128)
+            // Keep native multiline editing; let the enclosing report scroll view
+            // handle scrolling while each editor follows its content's ideal height.
+            .scrollDisabled(true)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minHeight: 20)
             .padding(8)
             .background(Design.paper, in: RoundedRectangle(cornerRadius: Design.controlRadius))
             .overlay(RoundedRectangle(cornerRadius: Design.controlRadius).strokeBorder(

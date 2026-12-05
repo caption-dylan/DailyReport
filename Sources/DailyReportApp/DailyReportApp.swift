@@ -56,6 +56,9 @@ enum Design {
     static let controlRadius: CGFloat = 7
     static let navigationTarget: CGFloat = 30
     static let navigationSpacing: CGFloat = 6
+    static let sidebarRowHeight: CGFloat = 34
+    static let sidebarInset: CGFloat = 10
+    static let navigationSelectionOpacity = 0.14
     static let titlebarGap: CGFloat = 14
     static let calendarGap: CGFloat = 4
 
@@ -99,23 +102,13 @@ struct RootView: View {
                     }
             } else {
                 NavigationSplitView {
-                    List {
-                        ForEach(AppModel.Page.allCases, id: \.self) { page in
-                            Button {
-                                Task { await model.navigate(page) }
-                            } label: {
-                                Label(page.rawValue, systemImage: page.icon)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .font(.body.weight(model.page == page ? .semibold : .regular))
-                                    .padding(.vertical, 7)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .modifier(HoverButton())
-                            .accessibilityAddTraits(model.page == page ? .isSelected : [])
-                            .listRowBackground(model.page == page ? Color.accentColor.opacity(0.12) : Color.clear)
-                        }
+                    ScrollView {
+                        NavigationItems(model: model, compact: false)
+                            .padding(.horizontal, Design.sidebarInset)
+                            .padding(.vertical, 8)
                     }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .navigationSplitViewColumnWidth(min: 165, ideal: 185, max: 220)
                 } detail: {
                     detail
@@ -148,26 +141,7 @@ struct RootView: View {
     // shared glass pill. Retain native traffic lights and titlebar behavior.
     private var compactNavigation: some View {
         HStack(spacing: Design.titlebarGap) {
-            HStack(spacing: Design.navigationSpacing) {
-                ForEach(AppModel.Page.allCases, id: \.self) { page in
-                    Button {
-                        Task { await model.navigate(page) }
-                    } label: {
-                        Image(systemName: page.icon)
-                            .font(.system(size: 14, weight: model.page == page ? .semibold : .regular))
-                            .frame(width: Design.navigationTarget, height: Design.navigationTarget)
-                            .foregroundStyle(model.page == page ? Color.accentColor : Color.primary)
-                            .background(model.page == page ? Color.accentColor.opacity(0.12) : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: Design.controlRadius))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .modifier(HoverButton())
-                    .help(page.rawValue)
-                    .accessibilityLabel(page.rawValue)
-                    .accessibilityAddTraits(model.page == page ? .isSelected : [])
-                }
-            }
+            NavigationItems(model: model, compact: true)
             Text(model.page.rawValue)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
@@ -197,6 +171,111 @@ struct RootView: View {
         }
     }
 }
+/// Both navigation layouts use one selection surface and identical button styling.
+/// Move the persistent highlight, not the entire window or the page content.
+private struct NavigationItems: View {
+    var model: AppModel
+    let compact: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var pages: [AppModel.Page] { AppModel.Page.allCases }
+    private var selectionIndex: CGFloat {
+        CGFloat(pages.firstIndex(of: model.page) ?? 0)
+    }
+    private var step: CGFloat {
+        (compact ? Design.navigationTarget : Design.sidebarRowHeight) + Design.navigationSpacing
+    }
+
+    var body: some View {
+        Group {
+            if compact {
+                HStack(spacing: Design.navigationSpacing) {
+                    buttons
+                }
+                .background(alignment: .topLeading) {
+                    selection
+                        .frame(width: Design.navigationTarget, height: Design.navigationTarget)
+                        .offset(x: selectionIndex * step)
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.22, extraBounce: 0), value: selectionIndex)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            } else {
+                VStack(spacing: Design.navigationSpacing) {
+                    buttons
+                }
+                .background(alignment: .topLeading) {
+                    selection
+                        .frame(height: Design.sidebarRowHeight)
+                        .frame(maxWidth: .infinity)
+                        .offset(y: selectionIndex * step)
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.22, extraBounce: 0), value: selectionIndex)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+    }
+
+    private var selection: some View {
+        RoundedRectangle(cornerRadius: Design.controlRadius, style: .continuous)
+            .fill(Color.accentColor.opacity(Design.navigationSelectionOpacity))
+    }
+
+    private var buttons: some View {
+        ForEach(pages, id: \.self) { page in
+            NavigationItem(page: page, selected: model.page == page, compact: compact) {
+                Task { await model.navigate(page) }
+            }
+        }
+    }
+}
+
+private struct NavigationItem: View {
+    let page: AppModel.Page
+    let selected: Bool
+    let compact: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if compact {
+                    symbol
+                        .frame(width: Design.navigationTarget, height: Design.navigationTarget)
+                } else {
+                    HStack(spacing: 9) {
+                        symbol.frame(width: 20)
+                        Text(page.rawValue)
+                            .font(.body.weight(selected ? .semibold : .regular))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: Design.sidebarRowHeight)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .background(hovered && !selected ? Color.primary.opacity(0.085) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: Design.controlRadius, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(page.rawValue)
+        .accessibilityLabel(page.rawValue)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var symbol: some View {
+        Image(systemName: page.icon)
+            .font(.system(size: 14, weight: selected ? .semibold : .regular))
+            .foregroundStyle(selected ? Color.accentColor : Color.primary)
+    }
+}
+
 struct HoverButton: ViewModifier { @State private var hover=false; func body(content:Content)->some View { content.background(hover ? Color.primary.opacity(0.085):Color.clear,in:RoundedRectangle(cornerRadius:Design.controlRadius)).onHover{hover=$0} } }
 
 // Reuse empty space in existing page headers as a zoom target. No extra

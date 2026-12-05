@@ -51,3 +51,16 @@ import DailyReportCore
 #Preview("1180pt · 默认窗口") {
     RootView(model: previewModel()).frame(width: 1180, height: 780)
 }
+
+
+#Preview("350pt · 日历 · 深色") {
+    RootView(model: previewModel())
+        .frame(width: 350, height: 540)
+        .preferredColorScheme(.dark)
+}
+
+#Preview("1180pt · 默认窗口 · 深色") {
+    RootView(model: previewModel())
+        .frame(width: 1180, height: 780)
+        .preferredColorScheme(.dark)
+}

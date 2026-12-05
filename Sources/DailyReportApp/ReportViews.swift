@@ -21,7 +21,7 @@ struct ReportEditor: View {
                 HStack(spacing: 6) {
                     Button { Task { await model.back() } } label: { Image(systemName: "chevron.left") }
                         .help("返回日历").accessibilityLabel("返回日历")
-                    Text(model.report.date).font(.headline).lineLimit(1)
+                    Text(model.report.date).font(.headline).monospacedDigit().lineLimit(1)
                     WindowZoomSpacer()
                     Button { Task { _ = await model.flush() } } label: {
                         Image(systemName: model.dirty ? "arrow.trianglehead.clockwise.rotate.90" : "checkmark.circle")
@@ -32,7 +32,7 @@ struct ReportEditor: View {
                         .buttonStyle(.borderedProminent).help("复制日报").accessibilityLabel("复制日报")
                 }
             } else {
-                HStack { Button("日历",systemImage:"chevron.left"){Task{await model.back()}}; Text(model.report.date).font(.title2.bold()); Text(weekday(model.report.date)).foregroundStyle(.secondary); WindowZoomSpacer(); Button(model.saving){Task{_=await model.flush()}}.buttonStyle(.plain).foregroundStyle(.secondary); Button("预览",systemImage:"eye"){preview=true}; Button("复制日报",systemImage:"document.on.document"){Task{await model.copy()}}.buttonStyle(.borderedProminent) }
+                HStack { Button("日历",systemImage:"chevron.left"){Task{await model.back()}}; Text(model.report.date).font(.title2.weight(.semibold)).monospacedDigit(); Text(weekday(model.report.date)).foregroundStyle(.secondary); WindowZoomSpacer(); Button(model.saving){Task{_=await model.flush()}}.buttonStyle(.plain).foregroundStyle(.secondary); Button("预览",systemImage:"eye"){preview=true}; Button("复制日报",systemImage:"document.on.document"){Task{await model.copy()}}.buttonStyle(.borderedProminent) }
             }
             HStack(spacing: 8) {
                 if !compact { Text("添加到").foregroundStyle(.secondary) }
@@ -58,7 +58,8 @@ struct ReportEditor: View {
                     ForEach(DailyReportCore.Section.allCases, id: \.self) { section in
                         let groups = model.report.groups.filter { $0.section == section }
                         HStack {
-                            Text(section.title).font(.title3.bold())
+                            Label(section.title, systemImage: section == .work ? "checklist" : "calendar.badge.clock")
+                                .font(.title3.weight(.semibold))
                             Spacer()
                             Text("\(groups.count) 个项目").foregroundStyle(.secondary).font(.caption)
                         }
@@ -72,10 +73,11 @@ struct ReportEditor: View {
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(16)
                             }
                             .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
-                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(
-                                .secondary.opacity(0.25),
-                                style: StrokeStyle(lineWidth: 1, dash: [4])
+                            .foregroundStyle(.primary)
+                            .modifier(HoverButton())
+                            .background(Design.surface, in: RoundedRectangle(cornerRadius: Design.radius))
+                            .overlay(RoundedRectangle(cornerRadius: Design.radius).strokeBorder(
+                                Design.separator, lineWidth: 0.5
                             ))
                         }
                         ForEach(groups) { group in
@@ -247,7 +249,8 @@ private struct ReportEditorRow: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(group.name).font(.headline).lineLimit(1).truncationMode(.tail).help(group.name)
+                Label(group.name, systemImage: "folder")
+                    .font(.headline).lineLimit(1).truncationMode(.tail).help(group.name)
                 Spacer()
                 Button { model.move(group.id, -1) } label: { Image(systemName: "chevron.up") }
                     .help("上移项目").accessibilityLabel("上移项目")
@@ -270,16 +273,21 @@ private struct ReportEditorRow: View, Equatable {
             // A stable viewport prevents the enclosing ScrollView from relaying
             // out every project on each inserted newline; long text scrolls locally.
             .frame(height: 128)
-            .padding(5)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(
-                isFocused ? Color.accentColor : Color.secondary.opacity(0.25),
-                lineWidth: 1
+            .padding(8)
+            .background(Design.paper, in: RoundedRectangle(cornerRadius: Design.controlRadius))
+            .overlay(RoundedRectangle(cornerRadius: Design.controlRadius).strokeBorder(
+                isFocused ? Color.accentColor : Design.separator,
+                lineWidth: isFocused ? 1.5 : 0.5
             ))
             .accessibilityLabel("\(group.name)工作内容，每行一条")
         }
         .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: Design.radius))
+        .background(Design.surface, in: RoundedRectangle(cornerRadius: Design.radius))
+        .overlay {
+            RoundedRectangle(cornerRadius: Design.radius)
+                .strokeBorder(Design.separator.opacity(0.55), lineWidth: 0.5)
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -483,9 +491,19 @@ struct ReportDetail: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    Text(ReportTextFormatter.format(model.report)).font(.body).lineSpacing(6)
-                        .textSelection(.enabled).frame(maxWidth: 720, alignment: .leading)
-                        .padding(compact ? 12 : 30).frame(maxWidth: .infinity)
+                    Text(ReportTextFormatter.format(model.report))
+                        .font(.body).lineSpacing(6)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: 720, alignment: .leading)
+                        .padding(compact ? 14 : 28)
+                        .background(Design.paper, in: RoundedRectangle(cornerRadius: Design.radius))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: Design.radius)
+                                .strokeBorder(Design.separator.opacity(0.55), lineWidth: 0.5)
+                                .allowsHitTesting(false)
+                        }
+                        .padding(Design.inset(for: width))
+                        .frame(maxWidth: .infinity)
                 }
             }
         }

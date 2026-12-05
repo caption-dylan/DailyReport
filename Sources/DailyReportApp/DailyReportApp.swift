@@ -22,6 +22,14 @@ import DailyReportCore
         .commands {
             CommandGroup(replacing:.newItem) { Button("填写今日日报") { if let model { Task { await model.open(model.today) } } }.keyboardShortcut("n") }
             CommandGroup(after:.saveItem) { Button("立即保存") { if let model { Task { _=await model.flush() } } }.keyboardShortcut("s").disabled(model?.editing != true) }
+            CommandMenu("导航") {
+                ForEach(AppModel.Page.allCases, id: \.self) { page in
+                    Button(page.rawValue) {
+                        if let model { Task { await model.navigate(page) } }
+                    }
+                    .disabled(model == nil)
+                }
+            }
             CommandMenu("日报") {
                 Button("搜索项目") { model?.picker=true }.keyboardShortcut("a",modifiers:[.command,.shift]).disabled(model?.editing != true)
                 Button("复制完整日报") { if let model { Task { await model.copy() } } }.keyboardShortcut("c",modifiers:[.command,.shift]).disabled(model?.selected == nil)
@@ -44,7 +52,18 @@ import DailyReportCore
 enum Design {
     static let padding: CGFloat = 24
     static let spacing: CGFloat = 12
-    static let radius: CGFloat = 8
+    static let radius: CGFloat = 10
+    static let controlRadius: CGFloat = 7
+    static let navigationTarget: CGFloat = 30
+    static let navigationSpacing: CGFloat = 6
+    static let titlebarGap: CGFloat = 14
+    static let calendarGap: CGFloat = 4
+
+    // Semantic system colors respond to light, dark and increased contrast.
+    static var canvas: Color { Color(nsColor: .windowBackgroundColor) }
+    static var surface: Color { Color(nsColor: .controlBackgroundColor) }
+    static var paper: Color { Color(nsColor: .textBackgroundColor) }
+    static var separator: Color { Color(nsColor: .separatorColor) }
     static let compactThreshold: CGFloat = 660
     static let sidebarThreshold: CGFloat = 780
     static let tableThreshold: CGFloat = 720
@@ -76,6 +95,7 @@ struct RootView: View {
                         ToolbarItem(placement: .navigation) {
                             compactNavigation
                         }
+                        .sharedBackgroundVisibility(.hidden)
                     }
             } else {
                 NavigationSplitView {
@@ -86,11 +106,14 @@ struct RootView: View {
                             } label: {
                                 Label(page.rawValue, systemImage: page.icon)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.vertical, 5)
+                                    .font(.body.weight(model.page == page ? .semibold : .regular))
+                                    .padding(.vertical, 7)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .listRowBackground(model.page == page ? Color.accentColor.opacity(0.14) : Color.clear)
+                            .modifier(HoverButton())
+                            .accessibilityAddTraits(model.page == page ? .isSelected : [])
+                            .listRowBackground(model.page == page ? Color.accentColor.opacity(0.12) : Color.clear)
                         }
                     }
                     .navigationSplitViewColumnWidth(min: 165, ideal: 185, max: 220)
@@ -121,34 +144,39 @@ struct RootView: View {
         }
     }
 
-    // Native toolbar placement keeps the traffic lights, navigation and
-    // current page title in the same titlebar row at the 350pt minimum width.
+    // Keep the title and navigation visually independent, without an enclosing
+    // shared glass pill. Retain native traffic lights and titlebar behavior.
     private var compactNavigation: some View {
-        HStack(spacing: 4) {
-            ForEach(AppModel.Page.allCases, id: \.self) { page in
-                Button {
-                    Task { await model.navigate(page) }
-                } label: {
-                    Image(systemName: page.icon)
-                        .frame(width: 28, height: 26)
-                        .foregroundStyle(model.page == page ? Color.accentColor : Color.primary)
-                        .background(model.page == page ? Color.accentColor.opacity(0.12) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 6))
-                        .contentShape(Rectangle())
+        HStack(spacing: Design.titlebarGap) {
+            HStack(spacing: Design.navigationSpacing) {
+                ForEach(AppModel.Page.allCases, id: \.self) { page in
+                    Button {
+                        Task { await model.navigate(page) }
+                    } label: {
+                        Image(systemName: page.icon)
+                            .font(.system(size: 14, weight: model.page == page ? .semibold : .regular))
+                            .frame(width: Design.navigationTarget, height: Design.navigationTarget)
+                            .foregroundStyle(model.page == page ? Color.accentColor : Color.primary)
+                            .background(model.page == page ? Color.accentColor.opacity(0.12) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: Design.controlRadius))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .modifier(HoverButton())
+                    .help(page.rawValue)
+                    .accessibilityLabel(page.rawValue)
+                    .accessibilityAddTraits(model.page == page ? .isSelected : [])
                 }
-                .buttonStyle(.plain)
-                .modifier(HoverButton())
-                .help(page.rawValue)
-                .accessibilityLabel(page.rawValue)
-                .accessibilityAddTraits(model.page == page ? .isSelected : [])
             }
             Text(model.page.rawValue)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.leading, 4)
+                .accessibilityAddTraits(.isHeader)
         }
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
         .fixedSize(horizontal: true, vertical: false)
     }
 
@@ -169,7 +197,7 @@ struct RootView: View {
         }
     }
 }
-struct HoverButton: ViewModifier { @State private var hover=false; func body(content:Content)->some View { content.background(hover ? Color.primary.opacity(0.06):Color.clear,in:RoundedRectangle(cornerRadius:Design.radius)).onHover{hover=$0} } }
+struct HoverButton: ViewModifier { @State private var hover=false; func body(content:Content)->some View { content.background(hover ? Color.primary.opacity(0.085):Color.clear,in:RoundedRectangle(cornerRadius:Design.controlRadius)).onHover{hover=$0} } }
 
 // Reuse empty space in existing page headers as a zoom target. No extra
 // title bar or transparent overlay is inserted over interactive controls.

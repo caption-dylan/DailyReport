@@ -25,11 +25,14 @@ struct CalendarReportSearchResults: View {
                                        description: Text("尝试其他项目名称、关键词或日期"))
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("\(matches.count) 条匹配 · 全部历史日报")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    HStack {
+                        Text("搜索结果").font(.headline)
+                        Spacer()
+                        Text("\(matches.count) 条匹配 · 全部日报")
+                            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    }
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 6) {
+                        LazyVStack(alignment: .leading, spacing: 8) {
                             ForEach(matches) { match in
                                 Button {
                                     Task { await model.open(match.date) }
@@ -43,22 +46,28 @@ struct CalendarReportSearchResults: View {
                                                 .font(.caption)
                                                 .foregroundStyle(.secondary)
                                         }
-                                        Text(match.projectName).font(.headline)
+                                        Text(match.projectName).font(.body.weight(.semibold))
                                             .lineLimit(1)
                                         Text(match.excerpt)
-                                            .font(.callout)
-                                            .foregroundStyle(.secondary)
+                                            .font(.body)
+                                            .foregroundStyle(.primary)
+                                            .lineSpacing(2)
                                             .lineLimit(3)
                                             .multilineTextAlignment(.leading)
                                     }
-                                    .padding(10)
+                                    .padding(12)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .modifier(HoverButton())
-                                .background(Color.primary.opacity(0.035),
+                                .background(Design.surface,
                                             in: RoundedRectangle(cornerRadius: Design.radius))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: Design.radius)
+                                        .strokeBorder(Design.separator.opacity(0.5), lineWidth: 0.5)
+                                        .allowsHitTesting(false)
+                                }
                                 .help("打开 \(match.date) 日报")
                             }
                         }

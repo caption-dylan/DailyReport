@@ -12,6 +12,9 @@ import UniformTypeIdentifiers
     var report = Report(date: LocalDay.key())
     var projects: [Project] = []
     var reports: [String: Report] = [:]
+    // Retain the query when opening a result and returning to the calendar.
+    var calendarSearchQuery = ""
+    var calendarSearchFocus = 0
     var saving = "已自动保存"
     var toast: String?
     var picker = false

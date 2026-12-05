@@ -25,7 +25,16 @@ import DailyReportCore
             CommandMenu("日报") {
                 Button("搜索项目") { model?.picker=true }.keyboardShortcut("a",modifiers:[.command,.shift]).disabled(model?.editing != true)
                 Button("复制完整日报") { if let model { Task { await model.copy() } } }.keyboardShortcut("c",modifiers:[.command,.shift]).disabled(model?.selected == nil)
-                Button("搜索") { model?.picker=true }.keyboardShortcut("f").disabled(model?.editing != true)
+                Button("搜索") {
+                    guard let model else { return }
+                    if model.page == .calendar, model.selected == nil {
+                        model.calendarSearchFocus += 1
+                    } else if model.editing {
+                        model.picker = true
+                    }
+                }
+                .keyboardShortcut("f")
+                .disabled(!(model.map { ($0.page == .calendar && $0.selected == nil) || $0.editing } ?? false))
                 Button("设置") { if let model { Task { await model.navigate(.settings) } } }.keyboardShortcut(",")
             }
         }
@@ -62,32 +71,12 @@ struct RootView: View {
     var body: some View {
         GeometryReader { geometry in
             if geometry.size.width < Design.sidebarThreshold {
-                // Use a compact native navigation selector, not a squeezed split view.
-                VStack(spacing: 0) {
-                    HStack(spacing: 8) {
-                        ForEach(AppModel.Page.allCases, id: \.self) { page in
-                            Button {
-                                Task { await model.navigate(page) }
-                            } label: {
-                                Image(systemName: page.icon)
-                                    .frame(minWidth: 32, minHeight: 28)
-                                    .foregroundStyle(model.page == page ? Color.accentColor : Color.primary)
-                                    .background(model.page == page ? Color.accentColor.opacity(0.12) : Color.clear,
-                                                in: RoundedRectangle(cornerRadius: 6))
-                            }
-                            .buttonStyle(.plain)
-                            .help(page.rawValue)
-                            .accessibilityLabel(page.rawValue)
-                            .accessibilityAddTraits(model.page == page ? .isSelected : [])
+                detail
+                    .toolbar {
+                        ToolbarItem(placement: .navigation) {
+                            compactNavigation
                         }
-                        WindowZoomSpacer()
-                        Text(model.page.rawValue).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
-                    Divider()
-                    detail
-                }
             } else {
                 NavigationSplitView {
                     List {
@@ -130,6 +119,37 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await model.tick() }
         }
+    }
+
+    // Native toolbar placement keeps the traffic lights, navigation and
+    // current page title in the same titlebar row at the 350pt minimum width.
+    private var compactNavigation: some View {
+        HStack(spacing: 4) {
+            ForEach(AppModel.Page.allCases, id: \.self) { page in
+                Button {
+                    Task { await model.navigate(page) }
+                } label: {
+                    Image(systemName: page.icon)
+                        .frame(width: 28, height: 26)
+                        .foregroundStyle(model.page == page ? Color.accentColor : Color.primary)
+                        .background(model.page == page ? Color.accentColor.opacity(0.12) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .modifier(HoverButton())
+                .help(page.rawValue)
+                .accessibilityLabel(page.rawValue)
+                .accessibilityAddTraits(model.page == page ? .isSelected : [])
+            }
+            Text(model.page.rawValue)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.leading, 4)
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var detail: some View {

@@ -91,8 +91,12 @@ struct CalendarView: View {
         let dates = days
         let rows = max(1, dates.count / 7)
         return GeometryReader { geo in
-            let height = max(compact ? 46 : 72,
-                             (geo.size.height - CGFloat(rows - 1) * Design.calendarGap) / CGFloat(rows))
+            // Reserve a small scroll-content inset and size the actual cell label,
+            // not an outer frame that can center and clip an oversized button.
+            let edgeInset: CGFloat = 2
+            let minimumHeight: CGFloat = compact ? 46 : 78
+            let height = max(minimumHeight,
+                             floor((geo.size.height - 2 * edgeInset - CGFloat(rows - 1) * Design.calendarGap) / CGFloat(rows)))
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: Design.calendarGap), count: 7),
                           spacing: Design.calendarGap) {
@@ -100,17 +104,19 @@ struct CalendarView: View {
                         if let date = dates[i] {
                             let key = LocalDay.key(date)
                             DayCell(date: date, key: key, today: model.today, report: model.reports[key],
-                                    showNames: model.previewNames, showCount: model.previewCount, compact: compact) {
+                                    showNames: model.previewNames, showCount: model.previewCount, compact: compact,
+                                    height: height) {
                                 Task { await model.open(key) }
                             }
                             .help(key > model.today ? "未到填写时间" : LocalDay.editable(key, today: model.today) ? "可填写或修改日报" : "历史日报 · 只读")
-                            .frame(height: height)
                         } else {
                             Color.clear.frame(height: height)
                         }
                     }
                 }
+                .padding(.vertical, edgeInset)
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
     }
 
@@ -152,13 +158,16 @@ struct CalendarView: View {
 struct DayCell: View {
     let date: Date, key: String, today: String, report: Report?, showNames: Bool, showCount: Bool
     let compact: Bool
+    let height: CGFloat
     var action: () -> Void
+    // A two-line preview needs more room than a one-line preview.
+    private var previewLineLimit: Int { height >= 96 ? 2 : 1 }
     private var isToday: Bool { key == today }
     @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: compact ? 3 : 6) {
+            VStack(alignment: .leading, spacing: compact ? 3 : 4) {
                 HStack(spacing: 2) {
                     Text(date.formatted(.dateTime.day()))
                         .font(.system(size: compact ? 13 : 16, weight: isToday ? .bold : .medium))
@@ -172,22 +181,27 @@ struct DayCell: View {
                             .accessibilityHidden(true)
                     }
                 }
+                .layoutPriority(2)
                 if let report, !compact {
                     Text("\(report.projectCount) 个项目" + (showCount ? " · \(report.itemCount) 条" : ""))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .layoutPriority(1)
                     if showNames {
                         Text(report.valid.map(\.name).uniqued().prefix(2).joined(separator: " / "))
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                            .lineLimit(previewLineLimit)
                     }
                 }
                 Spacer(minLength: 0)
             }
-            .padding(compact ? 5 : 10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.horizontal, compact ? 5 : 10)
+            .padding(.vertical, compact ? 5 : 8)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(height: height, alignment: .topLeading)
+            .clipped()
             .background(isToday ? Color.accentColor.opacity(0.10) : Design.surface,
                         in: RoundedRectangle(cornerRadius: Design.controlRadius))
             .overlay {
@@ -205,6 +219,7 @@ struct DayCell: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .frame(height: height, alignment: .topLeading)
         .onHover { hovered = $0 }
         .accessibilityLabel(key + (isToday ? "，今天" : "") + (report.map {
             "，已填写，\($0.projectCount) 个项目，\($0.itemCount) 条记录"

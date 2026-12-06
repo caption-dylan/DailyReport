@@ -51,3 +51,15 @@ import Testing
     let reopened=try DatabaseManager(url:url);#expect(try await reopened.report(report.date)==report)
 }
 @Test func emptyAndSorting() async throws { let url=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString);defer{try? FileManager.default.removeItem(at:url)};let db=try DatabaseManager(url:url.appendingPathComponent("db.sqlite"));let a=try await db.createProject("A"),b=try await db.createProject("B");try await db.save(Report(date:"2026-11-27",groups:[.init(projectID:a.id,name:a.name,section:.work,text:"   ")]));#expect(try await db.reports().isEmpty);try await db.save(Report(date:"2026-11-28",groups:[.init(projectID:b.id,name:b.name,section:.work,text:"任务") ]));#expect(try await db.projects().first?.id==b.id) }
+
+@Test func pastedTabsPreserveContentAndLineBreaks() {
+    let raw = "\t1、\t修复接口\t异常\r\n\t2.\t测试\t通过\n\t\t\n保留  空格"
+    let normalized = " 1、 修复接口 异常\r\n 2. 测试 通过\n  \n保留  空格"
+    #expect(ReportTextFormatter.normalizeTabs(raw) == normalized)
+    #expect(ReportTextFormatter.normalizeTabs(normalized) == normalized)
+    #expect(raw.utf16.count == normalized.utf16.count)
+    #expect(ReportTextFormatter.normalizeTabs("emoji🙂\\t") == "emoji🙂\\t")
+    #expect(ReportTextFormatter.items(raw) == ["修复接口 异常", "测试 通过", "保留  空格"])
+    let report = Report(date: "2026-12-06", groups: [.init(projectID: "a", name: "Baf2", section: .work, text: raw)])
+    #expect(ReportTextFormatter.format(report) == "2026-12-06\n[Baf2]\n1、修复接口 异常\n2、测试 通过\n3、保留  空格")
+}

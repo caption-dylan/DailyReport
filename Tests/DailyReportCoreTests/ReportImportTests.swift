@@ -46,6 +46,17 @@ final class ReportImportTests: XCTestCase {
         XCTAssertThrowsError(try ReportImporter.parse("[Baf2]\n\n"))
     }
 
+    func testImportedTabsNormalizeBeforeMerge() throws {
+        let parsed = try ReportImporter.parse("\t[Baf2]\r\n\t1、\t修复\t接口\r\n\t2、\t测试")
+        XCTAssertEqual(parsed.groups.first?.lines, [" 1、 修复 接口", " 2、 测试"])
+        let p = Project(name: "Baf2")
+        let report = ReportImporter.merge(parsed.groups, into: Report(date: "2026-12-06"), resolvedProjects: ["baf2": p])
+        XCTAssertEqual(report.groups.first?.text, " 1、 修复 接口\n 2、 测试")
+        XCTAssertEqual(report.groups.first?.items, ["修复 接口", "测试"])
+        let duplicate = try ReportImporter.parse("[Baf2]\n修复 接口")
+        XCTAssertEqual(ReportImporter.merge(duplicate.groups, into: report, resolvedProjects: ["baf2": p]), report)
+    }
+
     func testClearPersistsAndUpdatesUsage() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite")
         defer {

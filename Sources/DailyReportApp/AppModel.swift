@@ -57,9 +57,10 @@ import UniformTypeIdentifiers
     func open(_ date:String) async { guard !busy else{return}; if date > today { notify("未到填写时间"); return }; busy=true; defer{busy=false}; guard await flush() else {return}; do { let loaded=try await db.report(date); report=loaded; selected=date; page = .calendar; target = .work; saving="已自动保存" } catch { notify(error.localizedDescription) } }
     func back() async { await navigate(.calendar) }
     func updateText(_ value: String, groupID: String) {
+        let normalized = ReportTextFormatter.normalizeTabs(value)
         guard let index = report.groups.firstIndex(where: { $0.id == groupID }),
-              report.groups[index].text != value else { return }
-        report.groups[index].text = value
+              report.groups[index].text != normalized else { return }
+        report.groups[index].text = normalized
         changed()
     }
 

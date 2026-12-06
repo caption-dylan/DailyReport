@@ -25,7 +25,7 @@ public enum ReportImportError: LocalizedError, Equatable {
 
 public enum ReportImporter {
     public static func parse(_ text: String, defaultSection: Section = .work) throws -> ImportedReport {
-        let lines = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let lines = ReportTextFormatter.normalizeTabs(text).replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n").components(separatedBy: "\n")
         var section = defaultSection
         var date: String?
@@ -67,7 +67,7 @@ public enum ReportImporter {
                 continue
             }
             guard name != nil else { throw ReportImportError.invalidLine(offset + 1) }
-            // Keep the input line, including its original prefix and whitespace.
+            // Keep the original prefix and ordinary spaces after tab normalization.
             // The shared formatter strips numbering once when saving/exporting.
             if !ReportTextFormatter.items(raw).isEmpty { records.append(raw) }
         }

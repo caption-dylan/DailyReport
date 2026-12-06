@@ -30,8 +30,14 @@ public enum ProjectNameNormalizer {
     public static func key(_ value: String) -> String { value.folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX")) }
 }
 public enum ReportTextFormatter {
+    /// Replace tab stops with ordinary spaces without shifting UTF-16 caret offsets.
+    public static func normalizeTabs(_ text: String) -> String {
+        guard text.utf8.contains(9) else { return text }
+        return text.replacingOccurrences(of: "\t", with: " ")
+    }
+
     public static func items(_ raw: String) -> [String] {
-        raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").components(separatedBy: "\n").compactMap { line in
+        normalizeTabs(raw).replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").components(separatedBy: "\n").compactMap { line in
             let value = line.replacingOccurrences(of: #"^\s*\d+(?:、|[.)．]\s+)\s*"#, with: "", options: .regularExpression)
             return value.trimmingCharacters(in: .whitespaces).isEmpty ? nil : value
         }

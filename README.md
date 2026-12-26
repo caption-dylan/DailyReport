@@ -11,11 +11,17 @@ swift build
 swift test
 bash scripts/package.sh
 open Dist/DailyReport.app
-# 可选：生成 DMG
+# 可选：生成已签名、公证的 DMG
 bash scripts/package.sh --dmg
 ```
 
-所有打包产物放在 Dist 下；采用本机临时签名，不是 Developer ID 签名或公证版本。
+默认打包使用 Developer ID Application 证书签名、Hardened Runtime，并通过 Apple Notary Service 公证；公证配置默认读取钥匙串中的 `AC_NOTARY`。首次使用前，需要在 Xcode/钥匙串中安装 Developer ID Application 证书，并配置公证凭证：
+
+```bash
+xcrun notarytool store-credentials "AC_NOTARY"
+```
+
+也可以通过 `--identity HASH` 指定签名证书 SHA-1，或通过 `--notary-profile NAME` 指定其他公证配置。仅需本机测试时可使用 `bash scripts/package.sh --unsigned`，该模式使用 ad-hoc 签名，不会公证。所有打包产物放在 `Dist` 下。
 
 ## 使用方式
 
